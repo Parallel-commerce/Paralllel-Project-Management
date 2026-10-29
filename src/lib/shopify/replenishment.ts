@@ -13,6 +13,7 @@ import {
 } from "@/lib/replenishment-math";
 
 const SALES_ROW_CAP = 1000;
+const MAX_SALES_PAGES = 50;
 const MAX_VARIANTS = 20000;
 
 export class ReplenishmentScopeError extends Error {
@@ -245,24 +246,15 @@ function completeDayWindow(timeZone: string, now: Date) {
   };
 }
 
-function qlString(value: string) {
-  return `'${value.replaceAll("\\", "\\\\").replaceAll("'", "''")}'`;
-}
-
-function salesQuery(start: string, end: string, shopVendor?: string) {
-  const where =
-    shopVendor === undefined
-      ? ""
-      : shopVendor
-        ? `WHERE product_vendor = ${qlString(shopVendor)}\n`
-        : "WHERE product_vendor = ''\n";
+function salesQuery(start: string, end: string, offset: number) {
+  const page = offset > 0 ? ` OFFSET ${offset}` : "";
   return `
 FROM sales
 SHOW net_items_sold
-${where}GROUP BY product_variant_sku
+GROUP BY product_variant_sku
 SINCE ${start} UNTIL ${end}
-ORDER BY net_items_sold DESC
-LIMIT ${SALES_ROW_CAP}
+ORDER BY product_variant_sku ASC
+LIMIT ${SALES_ROW_CAP}${page}
 `.trim();
 }
 
@@ -336,36 +328,39 @@ function rowsToUnits(rows: Record<string, unknown>[]) {
   return units;
 }
 
+function pageMarker(rows: Record<string, unknown>[]) {
+  const first = rows[0];
+  const last = rows[rows.length - 1];
+  if (!first || !last) return "";
+  const sku = (row: Record<string, unknown>) =>
+    String(cell(row, "product_variant_sku", "sku") ?? "");
+  return `${sku(first)}\u0000${sku(last)}`;
+}
+
 async function unitsSold(
   shop: string,
   accessToken: string,
   start: string,
   end: string,
-  vendors: string[],
-  shopVendor?: string,
 ) {
-  const rows = await runShopifyQl(
-    shop,
-    accessToken,
-    salesQuery(start, end, shopVendor),
-  );
-  if (rows.length >= SALES_ROW_CAP && shopVendor === undefined) {
-    const merged = new Map<string, number>();
-    for (const vendor of vendors) {
-      const part = await unitsSold(shop, accessToken, start, end, vendors, vendor);
-      for (const [sku, units] of part) {
-        merged.set(sku, (merged.get(sku) ?? 0) + units);
-      }
+  const merged = new Map<string, number>();
+  let offset = 0;
+  let previousMarker = "";
+  for (let page = 0; page < MAX_SALES_PAGES; page += 1) {
+    const rows = await runShopifyQl(shop, accessToken, salesQuery(start, end, offset));
+    const marker = pageMarker(rows);
+    if (page > 0 && marker && marker === previousMarker) {
+      throw new Error("Shopify repeated a sales page, so the reorder list would be incomplete.");
     }
-    return merged;
+    previousMarker = marker;
+    for (const [sku, units] of rowsToUnits(rows)) {
+      merged.set(sku, (merged.get(sku) ?? 0) + units);
+    }
+    if (rows.length < SALES_ROW_CAP) return merged;
+    offset += rows.length;
+    await wait(200);
   }
-  if (rows.length >= SALES_ROW_CAP) {
-    const label = shopVendor ? `vendor ${shopVendor}` : "products with no vendor";
-    throw new Error(
-      `Shopify returned ${SALES_ROW_CAP} sales rows for ${label}, so the reorder list would be incomplete.`,
-    );
-  }
-  return rowsToUnits(rows);
+  throw new Error("Shopify returned more sales rows than the report can read.");
 }
 
 async function loadCatalog(shop: string, accessToken: string) {
@@ -498,10 +493,9 @@ export async function fetchReplenishmentLines(
   if (catalog.length === 0) return [];
 
   const window = completeDayWindow(timeZone, now);
-  const vendors = [...new Set(catalog.map((item) => item.shopVendor))];
   const [sold30, sold90] = await Promise.all([
-    unitsSold(shop, accessToken, window.start30, window.end, vendors),
-    unitsSold(shop, accessToken, window.start90, window.end, vendors),
+    unitsSold(shop, accessToken, window.start30, window.end),
+    unitsSold(shop, accessToken, window.start90, window.end),
   ]);
 
   const lines: ReplenishmentLineInput[] = [];

@@ -56,6 +56,7 @@ export function ReplenishmentReportView({
   }));
   const groups = groupLines(displayLines);
   const otherReports = history.filter((item) => item.id !== report?.id);
+  const failed = report?.status === "failed";
 
   return (
     <div>
@@ -81,12 +82,16 @@ export function ReplenishmentReportView({
         <section className="mt-8">
           <h2 className="font-medium">{formatDate(report.report_date)}</h2>
           <p className="mt-1 text-sm text-[var(--muted)]">
-            {report.line_count === 0
-              ? "Nothing to reorder."
-              : `${formatCount(report.line_count)} product${report.line_count === 1 ? "" : "s"} across ${formatCount(report.vendor_count)} vendor${report.vendor_count === 1 ? "" : "s"}.`}
+            {failed
+              ? "This run stopped before the reorder list was finished."
+              : report.line_count === 0
+                ? "Nothing to reorder."
+                : `${formatCount(report.line_count)} product${report.line_count === 1 ? "" : "s"} across ${formatCount(report.vendor_count)} vendor${report.vendor_count === 1 ? "" : "s"}.`}
             {report.emailed_at
               ? ` Emailed ${formatDateTime(report.emailed_at)}.`
-              : " Not emailed yet."}
+              : failed
+                ? ""
+                : " Not emailed yet."}
           </p>
           {report.error ? (
             <p className="mt-3 text-sm text-[var(--danger)]" role="alert">
@@ -94,7 +99,7 @@ export function ReplenishmentReportView({
             </p>
           ) : null}
 
-          {groups.length === 0 ? (
+          {failed ? null : groups.length === 0 ? (
             <p className="mt-6 text-sm text-[var(--muted)]">
               Every tracked product with recent sales has at least 30 days of
               cover.
