@@ -6,6 +6,8 @@ import { GenerateReportForm } from "@/components/generate-report-form";
 import { ProjectStoreView } from "@/components/project-store-view";
 import { ReportPeriodMark } from "@/components/report-period-mark";
 import { formatDateTime } from "@/lib/format-date";
+import { replenishmentReportPath } from "@/lib/report-paths";
+import { REPLENISHMENT_PROJECT_ID } from "@/lib/replenishment-project";
 import { resolveReportWindow, type ReportWindow } from "@/lib/reports";
 import { toPublicConnection } from "@/lib/shopify/connection";
 import { createClient } from "@/lib/supabase/server";
@@ -114,6 +116,17 @@ export default async function ProjectReportsPage({
             ? "Your store, and the reports shared with you."
             : "Reports shared with you."}
       </p>
+
+      {isAdmin && id === REPLENISHMENT_PROJECT_ID ? (
+        <p className="mt-4">
+          <Link
+            href={replenishmentReportPath(id)}
+            className="text-sm font-medium text-[var(--accent)]"
+          >
+            Replenishment report
+          </Link>
+        </p>
+      ) : null}
 
       <div className="mt-8 space-y-8">
         <ProjectStoreView projectId={id} isAdmin={isAdmin} embedded />

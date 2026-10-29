@@ -14,6 +14,7 @@ import {
   syncShopifySnapshot,
 } from "@/lib/actions/store";
 import type { ColourGroupMemberList } from "@/lib/shopify/colour-groups";
+import { missingReplenishmentScopes } from "@/lib/shopify/scopes";
 import type { ProjectThemeGit, StoreConnectionPublic } from "@/types/database";
 
 const inputClass =
@@ -126,12 +127,14 @@ export function StoreSetupForm({
   themeGit,
   shopifyAppUrl,
   shopifyRedirectUrl,
+  replenishmentEnabled = false,
 }: {
   projectId: string;
   connection: StoreConnectionPublic | null;
   themeGit: ProjectThemeGit | null;
   shopifyAppUrl: string;
   shopifyRedirectUrl: string;
+  replenishmentEnabled?: boolean;
 }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -179,6 +182,13 @@ export function StoreSetupForm({
           Dashboard, then paste its credentials here. Clients never see this.
           New connects request <code>read_orders</code>,{" "}
           <code>read_themes</code>, and <code>read_reports</code>.
+          {replenishmentEnabled ? (
+            <>
+              {" "}
+              Replenishment also requests <code>read_products</code> and{" "}
+              <code>read_inventory</code> when you reconnect.
+            </>
+          ) : null}
           {colourGroupingOn ? (
             <>
               {" "}
@@ -350,6 +360,16 @@ export function StoreSetupForm({
           <p className="mt-3 text-xs uppercase tracking-wide text-[var(--muted)]">
             Status: {connection.status.replace("_", " ")}
             {connection.scopes ? ` · Scopes: ${connection.scopes}` : ""}
+          </p>
+        ) : null}
+
+        {connected &&
+        replenishmentEnabled &&
+        missingReplenishmentScopes(connection?.scopes ?? null).length > 0 ? (
+          <p className="mt-3 text-sm text-[var(--muted)]">
+            The replenishment report needs <code>read_products</code> and{" "}
+            <code>read_inventory</code>. Add both on the custom app, then
+            reconnect, so stock and product details can be read.
           </p>
         ) : null}
 

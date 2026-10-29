@@ -10,6 +10,8 @@ export const COLOUR_GROUP_SCOPES = [
   "write_metaobject_definitions",
 ] as const;
 
+export const REPLENISHMENT_SCOPES = ["read_products", "read_inventory"] as const;
+
 export function shopifyScopes() {
   const raw = process.env.SHOPIFY_SCOPES?.trim();
   if (!raw) return [...DEFAULT_SHOPIFY_SCOPES];
@@ -24,19 +26,39 @@ export function shopifyScopesParam() {
   return shopifyScopes().join(",");
 }
 
-export function scopesForColourGrouping(enabled: boolean) {
-  if (!enabled) return shopifyScopesParam();
+export function scopesForStore(options: {
+  colourGrouping?: boolean;
+  replenishment?: boolean;
+}) {
   const scopes = new Set(shopifyScopes());
-  for (const scope of COLOUR_GROUP_SCOPES) scopes.add(scope);
+  if (options.colourGrouping) {
+    for (const scope of COLOUR_GROUP_SCOPES) scopes.add(scope);
+  }
+  if (options.replenishment) {
+    for (const scope of REPLENISHMENT_SCOPES) scopes.add(scope);
+  }
   return [...scopes].join(",");
 }
 
-export function missingColourGroupScopes(granted: string | null) {
-  const have = new Set(
+export function scopesForColourGrouping(enabled: boolean) {
+  return scopesForStore({ colourGrouping: enabled });
+}
+
+function grantedScopeSet(granted: string | null) {
+  return new Set(
     (granted ?? "")
       .split(/[,\s]+/)
       .map((scope) => scope.trim())
       .filter(Boolean),
   );
+}
+
+export function missingColourGroupScopes(granted: string | null) {
+  const have = grantedScopeSet(granted);
   return COLOUR_GROUP_SCOPES.filter((scope) => !have.has(scope));
+}
+
+export function missingReplenishmentScopes(granted: string | null) {
+  const have = grantedScopeSet(granted);
+  return REPLENISHMENT_SCOPES.filter((scope) => !have.has(scope));
 }

@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { AdminOnly } from "@/components/admin-only";
 import { AutomaticReportSettings } from "@/components/automatic-report-settings";
 import { ProjectDeleteSettings, ProjectSettings } from "@/components/project-settings";
+import { ReplenishmentReportSettings } from "@/components/replenishment-report-settings";
 import { ReportRecipientSettings } from "@/components/report-recipient-settings";
 import { StoreSetupForm } from "@/components/store-setup-form";
 import { requireSessionUser } from "@/lib/auth";
@@ -10,6 +11,7 @@ import { projectLogoPublicUrl } from "@/lib/project-logo";
 import { projectEngagementFromRow } from "@/lib/project-type";
 import { normalizeScheduledWeekdays } from "@/lib/scheduled-weekdays";
 import { CANONICAL_APP_URL } from "@/lib/app-url";
+import { REPLENISHMENT_PROJECT_ID } from "@/lib/replenishment-project";
 import { toPublicConnection } from "@/lib/shopify/connection";
 import { SHOPIFY_CALLBACK_PATH } from "@/lib/shopify/oauth";
 import type {
@@ -34,7 +36,7 @@ export default async function ProjectSettingsPage({
       supabase
         .from("projects")
         .select(
-          "id, name, description, logo_path, scheduled_weekdays, auto_weekly_report, auto_monthly_report, project_engagement(project_type, schedule_anchor_date)",
+          "id, name, description, logo_path, scheduled_weekdays, auto_weekly_report, auto_monthly_report, auto_replenishment_report, project_engagement(project_type, schedule_anchor_date)",
         )
         .eq("id", id)
         .maybeSingle(),
@@ -61,8 +63,12 @@ export default async function ProjectSettingsPage({
     notFound();
   }
 
-  const [{ data: connectionRow }, { data: themeGitRow }, { data: recipientRows }] =
-    await Promise.all([
+  const [
+    { data: connectionRow },
+    { data: themeGitRow },
+    { data: recipientRows },
+    { data: replenishmentRecipientRows },
+  ] = await Promise.all([
     supabase
       .from("project_shopify_connections")
       .select("*")
@@ -78,6 +84,13 @@ export default async function ProjectSettingsPage({
       .select("email")
       .eq("project_id", id)
       .order("created_at", { ascending: true }),
+    id === REPLENISHMENT_PROJECT_ID
+      ? supabase
+          .from("project_replenishment_recipients")
+          .select("email")
+          .eq("project_id", id)
+          .order("created_at", { ascending: true })
+      : Promise.resolve({ data: [] as { email: string }[] }),
   ]);
 
   const engagement = projectEngagementFromRow(project.project_engagement);
@@ -127,12 +140,20 @@ export default async function ProjectSettingsPage({
             projectId={id}
             emails={(recipientRows ?? []).map((row) => row.email)}
           />
+          {id === REPLENISHMENT_PROJECT_ID ? (
+            <ReplenishmentReportSettings
+              projectId={id}
+              enabled={project.auto_replenishment_report}
+              emails={(replenishmentRecipientRows ?? []).map((row) => row.email)}
+            />
+          ) : null}
           <StoreSetupForm
             projectId={id}
             connection={connection}
             themeGit={themeGit}
             shopifyAppUrl={CANONICAL_APP_URL}
             shopifyRedirectUrl={`${CANONICAL_APP_URL}${SHOPIFY_CALLBACK_PATH}`}
+            replenishmentEnabled={project.auto_replenishment_report}
           />
           <ProjectDeleteSettings projectId={id} name={project.name} />
         </div>

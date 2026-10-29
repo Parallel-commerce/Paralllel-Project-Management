@@ -23,7 +23,7 @@ import {
   createOAuthState,
   shopifyAuthorizeUrl,
 } from "@/lib/shopify/oauth";
-import { scopesForColourGrouping } from "@/lib/shopify/scopes";
+import { scopesForStore } from "@/lib/shopify/scopes";
 import { captureShopifySnapshot } from "@/lib/shopify/sync";
 import { captureStoreSpeed } from "@/lib/shopify/speed";
 import { requireStoreAdmin } from "@/lib/store-auth";
@@ -166,6 +166,12 @@ export async function startShopifyConnect(projectId: string) {
     return { error: "Save the shop domain and app credentials first." };
   }
 
+  const { data: project } = await admin.supabase
+    .from("projects")
+    .select("auto_replenishment_report")
+    .eq("id", projectId)
+    .maybeSingle();
+
   const { nonce, cookieValue } = createOAuthState(projectId, row.shop_domain);
   const cookieStore = await cookies();
   cookieStore.set(SHOPIFY_OAUTH_COOKIE, cookieValue, {
@@ -181,7 +187,10 @@ export async function startShopifyConnect(projectId: string) {
       shop: row.shop_domain,
       clientId: row.client_id,
       nonce,
-      scopes: scopesForColourGrouping(row.colour_grouping_enabled),
+      scopes: scopesForStore({
+        colourGrouping: row.colour_grouping_enabled,
+        replenishment: project?.auto_replenishment_report === true,
+      }),
     }),
   );
 }

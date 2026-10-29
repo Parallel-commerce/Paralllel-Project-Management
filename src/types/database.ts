@@ -60,6 +60,7 @@ export type Project = {
   scheduled_weekdays: number[];
   auto_weekly_report: boolean;
   auto_monthly_report: boolean;
+  auto_replenishment_report: boolean;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -526,6 +527,49 @@ export type ProjectReportRecipient = {
   created_at: string;
 };
 
+export type ProjectReplenishmentRecipient = {
+  id: string;
+  project_id: string;
+  email: string;
+  created_by: string;
+  created_at: string;
+};
+
+export type ReplenishmentReportStatus =
+  | "running"
+  | "generated"
+  | "emailed"
+  | "failed";
+
+export type ReplenishmentReport = {
+  id: string;
+  project_id: string;
+  report_date: string;
+  status: ReplenishmentReportStatus;
+  error: string | null;
+  line_count: number;
+  vendor_count: number;
+  emailed_at: string | null;
+  recipient_emails: string[];
+  created_at: string;
+  updated_at: string;
+};
+
+export type ReplenishmentReportLine = {
+  id: string;
+  report_id: string;
+  vendor: string;
+  product_name: string;
+  sku: string;
+  available: number;
+  incoming: number;
+  sold_30: number;
+  sold_90: number;
+  days_remaining: number;
+  suggested_qty: number;
+  sort_order: number;
+};
+
 export type ShopifyConnectionStatus =
   | "pending"
   | "connected"
@@ -700,6 +744,7 @@ export type Database = {
           scheduled_weekdays?: number[];
           auto_weekly_report?: boolean;
           auto_monthly_report?: boolean;
+          auto_replenishment_report?: boolean;
           created_by: string;
           created_at?: string;
           updated_at?: string;
@@ -714,6 +759,7 @@ export type Database = {
           scheduled_weekdays?: number[];
           auto_weekly_report?: boolean;
           auto_monthly_report?: boolean;
+          auto_replenishment_report?: boolean;
           updated_at?: string;
         };
         Relationships: [
@@ -1481,6 +1527,107 @@ export type Database = {
             columns: ["created_by"];
             isOneToOne: false;
             referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      project_replenishment_recipients: {
+        Row: ProjectReplenishmentRecipient;
+        Insert: {
+          id?: string;
+          project_id: string;
+          email: string;
+          created_by: string;
+          created_at?: string;
+        };
+        Update: {
+          email?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "project_replenishment_recipients_project_id_fkey";
+            columns: ["project_id"];
+            isOneToOne: false;
+            referencedRelation: "projects";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "project_replenishment_recipients_created_by_fkey";
+            columns: ["created_by"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      replenishment_reports: {
+        Row: ReplenishmentReport;
+        Insert: {
+          id?: string;
+          project_id: string;
+          report_date: string;
+          status?: ReplenishmentReportStatus;
+          error?: string | null;
+          line_count?: number;
+          vendor_count?: number;
+          emailed_at?: string | null;
+          recipient_emails?: string[];
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          status?: ReplenishmentReportStatus;
+          error?: string | null;
+          line_count?: number;
+          vendor_count?: number;
+          emailed_at?: string | null;
+          recipient_emails?: string[];
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "replenishment_reports_project_id_fkey";
+            columns: ["project_id"];
+            isOneToOne: false;
+            referencedRelation: "projects";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      replenishment_report_lines: {
+        Row: ReplenishmentReportLine;
+        Insert: {
+          id?: string;
+          report_id: string;
+          vendor: string;
+          product_name: string;
+          sku?: string;
+          available: number;
+          incoming: number;
+          sold_30: number;
+          sold_90: number;
+          days_remaining: number;
+          suggested_qty: number;
+          sort_order: number;
+        };
+        Update: {
+          vendor?: string;
+          product_name?: string;
+          sku?: string;
+          available?: number;
+          incoming?: number;
+          sold_30?: number;
+          sold_90?: number;
+          days_remaining?: number;
+          suggested_qty?: number;
+          sort_order?: number;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "replenishment_report_lines_report_id_fkey";
+            columns: ["report_id"];
+            isOneToOne: false;
+            referencedRelation: "replenishment_reports";
             referencedColumns: ["id"];
           },
         ];
