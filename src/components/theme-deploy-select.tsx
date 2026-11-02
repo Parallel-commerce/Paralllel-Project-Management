@@ -70,7 +70,7 @@ export function ThemeDeploySelect({
         <span className="text-xs text-[var(--danger)]">{error}</span>
       ) : (
         <span className="text-xs">
-          Required before Done. A push to this branch is live.
+          Optional. A push to this branch is live.
         </span>
       )}
     </label>

@@ -10,6 +10,7 @@ import type { HomeListOption } from "@/components/home-quick-task-form";
 import type { ProfileOption } from "@/components/task-modal";
 import type { TimeEntryRow } from "@/components/time-tracking-panel";
 import { getCurrentProfile, requireSessionUser } from "@/lib/auth";
+import { loadTaskComments } from "@/lib/load-task-comments";
 import { scheduledWeekdaysFromProject } from "@/lib/scheduled-weekdays";
 import { TASK_TABLE_COLUMNS } from "@/lib/task-columns";
 import type { ProjectRole, Task } from "@/types/database";
@@ -82,8 +83,13 @@ export default async function MyTasksPage({
 
   const showSubtasks = view === "mine" || view === "overdue" || view === "week";
 
-  const [{ data: taskRows }, { data: listRows }, { data: memberships }, { data: subtaskRows }] =
-    await Promise.all([
+  const [
+    { data: taskRows },
+    { data: listRows },
+    { data: memberships },
+    { data: subtaskRows },
+    commentResult,
+  ] = await Promise.all([
       taskQuery,
       supabase
         .from("lists")
@@ -103,6 +109,9 @@ export default async function MyTasksPage({
             .is("completed_at", null)
             .order("due_date", { ascending: true, nullsFirst: false })
         : Promise.resolve({ data: [] }),
+      params.task
+        ? loadTaskComments(supabase, params.task)
+        : Promise.resolve(null),
     ]);
 
   const filteredRows = (taskRows ?? []).filter((row) => {
@@ -305,6 +314,9 @@ export default async function MyTasksPage({
       currentUserId={user.id}
       todayIso={today}
       initialTaskId={params.task ?? null}
+      initialComments={
+        commentResult && !commentResult.error ? commentResult.comments : null
+      }
       projectContext={projectContext}
       adminProjectIds={
         isPlatformAdmin

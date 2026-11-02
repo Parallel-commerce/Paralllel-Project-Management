@@ -59,16 +59,12 @@ function contextLabel(task: CalendarTask) {
 function CalendarQuickActions({
   task,
   todayIso,
-  onOpen,
   onTaskChange,
-  onBeforeStatusChange,
   canEditDueDate = false,
 }: {
   task: CalendarTask;
   todayIso: string;
-  onOpen: () => void;
   onTaskChange?: (taskId: string, patch: TaskPatch) => void;
-  onBeforeStatusChange?: (task: CalendarTask, next: TaskStatus) => boolean;
   canEditDueDate?: boolean;
 }) {
   if (!task.project_id || !task.list_id || !onTaskChange) return null;
@@ -82,7 +78,6 @@ function CalendarQuickActions({
         status={task.status}
         dueDate={task.due_date}
         todayIso={todayIso}
-        onOpen={onOpen}
         allowDueDate={canEditDueDate && !taskTypeOmitsDueDate(task.task_type)}
         dueDateLocked={!!task.due_date_locked}
         onStatusChange={(status) => onTaskChange(task.id, { status })}
@@ -91,11 +86,6 @@ function CalendarQuickActions({
             due_date: dueDate,
             due_date_locked: !!dueDate,
           })
-        }
-        onBeforeStatusChange={
-          onBeforeStatusChange
-            ? (status) => onBeforeStatusChange(task, status)
-            : undefined
         }
       />
     </span>
@@ -108,8 +98,8 @@ export function MyWorkCalendar({
   selectedDay,
   onSelectDay,
   onOpenTask,
+  onPrefetchTask,
   onTaskChange,
-  onBeforeStatusChange,
   showContext = true,
   highlightedWeekdays = [],
   canEditDueDate = false,
@@ -119,8 +109,8 @@ export function MyWorkCalendar({
   selectedDay: string | null;
   onSelectDay: (day: string) => void;
   onOpenTask: (taskId: string) => void;
+  onPrefetchTask?: (taskId: string) => void;
   onTaskChange?: (taskId: string, patch: TaskPatch) => void;
-  onBeforeStatusChange?: (task: CalendarTask, next: TaskStatus) => boolean;
   showContext?: boolean;
   /** 0 = Sunday … 6 = Saturday */
   highlightedWeekdays?: number[];
@@ -285,6 +275,7 @@ export function MyWorkCalendar({
                       <button
                         key={task.id}
                         type="button"
+                        onPointerEnter={() => onPrefetchTask?.(task.id)}
                         onClick={() => onOpenTask(task.id)}
                         className={`flex w-full items-center gap-1 rounded px-1 py-0.5 text-left text-[11px] leading-tight hover:bg-white/80 ${
                           overdue
@@ -347,6 +338,7 @@ export function MyWorkCalendar({
                   >
                     <button
                       type="button"
+                      onPointerEnter={() => onPrefetchTask?.(task.id)}
                       onClick={() => onOpenTask(task.id)}
                       className="flex min-w-0 flex-1 items-start gap-2 text-left"
                     >
@@ -371,9 +363,7 @@ export function MyWorkCalendar({
                     <CalendarQuickActions
                       task={task}
                       todayIso={todayIso}
-                      onOpen={() => onOpenTask(task.id)}
                       onTaskChange={onTaskChange}
-                      onBeforeStatusChange={onBeforeStatusChange}
                       canEditDueDate={editable(task)}
                     />
                   </li>
@@ -402,6 +392,7 @@ export function MyWorkCalendar({
                 >
                   <button
                     type="button"
+                    onPointerEnter={() => onPrefetchTask?.(task.id)}
                     onClick={() => onOpenTask(task.id)}
                     className="flex min-w-0 flex-1 items-center gap-2 text-left"
                   >
@@ -421,9 +412,7 @@ export function MyWorkCalendar({
                     <CalendarQuickActions
                       task={task}
                       todayIso={todayIso}
-                      onOpen={() => onOpenTask(task.id)}
                       onTaskChange={onTaskChange}
-                      onBeforeStatusChange={onBeforeStatusChange}
                       canEditDueDate={editable(task)}
                     />
                   </span>

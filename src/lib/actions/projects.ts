@@ -35,11 +35,9 @@ import { TASK_ATTACHMENT_BUCKET } from "@/lib/task-attachments";
 import { fetchThemeCommit } from "@/lib/github/theme";
 import {
   emptyThemeCommitSnapshot,
-  hasThemeDeployChoice,
   noneThemeCommitSnapshot,
   snapshotFromCommit,
   THEME_COMMIT_NONE,
-  THEME_DEPLOY_REQUIRED_MESSAGE,
   type ThemeCommitSnapshot,
 } from "@/lib/theme-deploy";
 import type {
@@ -225,12 +223,9 @@ async function resolveThemeCommitChoice(
 async function themeFieldsForWrite(
   supabase: Awaited<ReturnType<typeof createClient>>,
   projectId: string,
-  status: TaskStatus,
-  previousStatus: TaskStatus | null,
   rawChoice: string,
   existing: ThemeCommitSnapshot,
 ): Promise<ThemeCommitSnapshot | { error: string }> {
-  const git = await projectHasThemeGit(supabase, projectId);
   const resolved = await resolveThemeCommitChoice(
     supabase,
     projectId,
@@ -238,14 +233,7 @@ async function themeFieldsForWrite(
   );
   if ("error" in resolved) return resolved;
 
-  const next = "unset" in resolved ? existing : resolved;
-  const transitioningToDone = status === "done" && previousStatus !== "done";
-
-  if (git && transitioningToDone && !hasThemeDeployChoice(next)) {
-    return { error: THEME_DEPLOY_REQUIRED_MESSAGE };
-  }
-
-  return next;
+  return "unset" in resolved ? existing : resolved;
 }
 
 async function saveProjectEngagement(
@@ -1157,8 +1145,6 @@ export async function createTask(projectId: string, listId: string, formData: Fo
   const themeFields = await themeFieldsForWrite(
     supabase,
     projectId,
-    status,
-    null,
     String(formData.get("theme_commit") ?? ""),
     emptyThemeCommitSnapshot(),
   );
@@ -1429,8 +1415,6 @@ export async function updateTask(
   const themeFields = await themeFieldsForWrite(
     supabase,
     projectId,
-    status,
-    before?.status ?? null,
     String(formData.get("theme_commit") ?? ""),
     snapshotFromRow(before ?? {}),
   );
@@ -1610,8 +1594,6 @@ export async function updateTaskStatus(
   const themeFields = await themeFieldsForWrite(
     supabase,
     projectId,
-    status,
-    before?.status ?? null,
     themeCommit ?? "",
     snapshotFromRow(before ?? {}),
   );

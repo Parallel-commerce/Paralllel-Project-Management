@@ -2,9 +2,6 @@ import type { ThemeCommit, ThemeGitRef } from "@/lib/github/theme";
 
 export const THEME_COMMIT_NONE = "__none__";
 
-export const THEME_DEPLOY_REQUIRED_MESSAGE =
-  "Select a theme deploy before marking this done.";
-
 export type ThemeDeploysState =
   | { enabled: false }
   | {
@@ -58,13 +55,6 @@ export function themeCommitChoiceFromTask(task: {
 }) {
   if (task.theme_commit_none) return THEME_COMMIT_NONE;
   return task.theme_commit_sha ?? "";
-}
-
-export function hasThemeDeployChoice(task: {
-  theme_commit_sha?: string | null;
-  theme_commit_none?: boolean;
-}) {
-  return Boolean(task.theme_commit_sha) || Boolean(task.theme_commit_none);
 }
 
 export function themeDeploysEnabled(

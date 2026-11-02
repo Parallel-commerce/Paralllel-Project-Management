@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 
 import { AttachmentGallery } from "@/components/attachment-gallery";
 import { MentionText } from "@/components/mention-text";
@@ -15,6 +15,11 @@ import {
 import { type MentionPerson } from "@/lib/mentions";
 import { personDisplayName } from "@/lib/person";
 import { formatDateTime } from "@/lib/format-date";
+import {
+  peekTaskComments,
+  prefetchTaskComments,
+  seedTaskComments,
+} from "@/lib/task-comment-cache";
 
 const MAX_VISIBLE_INDENT = 5;
 
@@ -214,32 +219,63 @@ function CommentThread({
   );
 }
 
+function replyTarget(
+  comments: CommentWithAuthor[],
+  initialReplyToId: string | null,
+) {
+  return initialReplyToId &&
+    comments.some((comment) => comment.id === initialReplyToId)
+    ? initialReplyToId
+    : null;
+}
+
 export function TaskComments({
   projectId,
   listId,
   taskId,
   currentUserId,
   members,
+  initialComments = null,
   initialReplyToId = null,
   onClose,
   onCountChange,
+  onSettled,
 }: {
   projectId: string;
   listId: string;
   taskId: string;
   currentUserId: string;
   members: MentionPerson[];
+  initialComments?: CommentWithAuthor[] | null;
   initialReplyToId?: string | null;
   onClose?: () => void;
   onCountChange?: (count: number) => void;
+  onSettled?: () => void;
 }) {
-  const [comments, setComments] = useState<CommentWithAuthor[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [replyingTo, setReplyingTo] = useState<string | null>(
-    initialReplyToId,
+  const readyComments = initialComments ?? peekTaskComments(taskId) ?? null;
+  const [trackedTaskId, setTrackedTaskId] = useState(taskId);
+  const [comments, setComments] = useState<CommentWithAuthor[]>(
+    readyComments ?? [],
   );
+  const [error, setError] = useState<string | null>(null);
+  const [loadedFor, setLoadedFor] = useState<string | null>(
+    readyComments ? taskId : null,
+  );
+  const [replyingTo, setReplyingTo] = useState<string | null>(
+    readyComments ? replyTarget(readyComments, initialReplyToId) : initialReplyToId,
+  );
+  if (taskId !== trackedTaskId) {
+    setTrackedTaskId(taskId);
+    setComments(readyComments ?? []);
+    setError(null);
+    setLoadedFor(readyComments ? taskId : null);
+    setReplyingTo(
+      readyComments ? replyTarget(readyComments, initialReplyToId) : initialReplyToId,
+    );
+  }
+  const loading = loadedFor !== taskId;
   const [pending, startTransition] = useTransition();
+  const onSettledRef = useRef(onSettled);
 
   const mentionable = useMemo(
     () => members.filter((member) => !member.deleted_at),
@@ -252,36 +288,47 @@ export function TaskComments({
       if (result.error) {
         setError(result.error);
       } else {
+        seedTaskComments(taskId, result.comments);
         setComments(result.comments);
         setError(null);
       }
-      setLoading(false);
+      setLoadedFor(taskId);
     });
   }
 
   useEffect(() => {
+    onSettledRef.current = onSettled;
+  }, [onSettled]);
+
+  useEffect(() => {
+    if (loadedFor !== taskId) return;
+    onSettledRef.current?.();
+  }, [loadedFor, taskId]);
+
+  useEffect(() => {
+    if (initialComments) {
+      seedTaskComments(taskId, initialComments);
+      return;
+    }
+
     let cancelled = false;
-    setLoading(true);
-    listTaskComments(taskId).then((result) => {
+    prefetchTaskComments(taskId).then((result) => {
       if (cancelled) return;
       if (result.error) {
         setError(result.error);
         setReplyingTo(null);
       } else {
+        seedTaskComments(taskId, result.comments);
         setComments(result.comments);
-        setReplyingTo(
-          initialReplyToId &&
-            result.comments.some((comment) => comment.id === initialReplyToId)
-            ? initialReplyToId
-            : null,
-        );
+        setError(null);
+        setReplyingTo(replyTarget(result.comments, initialReplyToId));
       }
-      setLoading(false);
+      setLoadedFor(taskId);
     });
     return () => {
       cancelled = true;
     };
-  }, [taskId, initialReplyToId]);
+  }, [taskId, initialReplyToId, initialComments]);
 
   useEffect(() => {
     if (loading) return;

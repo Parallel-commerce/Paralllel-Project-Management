@@ -10,7 +10,6 @@ import { useRouter } from "next/navigation";
 import { StatusTag } from "@/components/status-tag";
 import { updateTaskDueDate, updateTaskStatus } from "@/lib/actions/projects";
 import { taskStatusLabel } from "@/lib/task-status";
-import { THEME_DEPLOY_REQUIRED_MESSAGE } from "@/lib/theme-deploy";
 import { TASK_STATUSES, type TaskStatus } from "@/types/database";
 
 type Menu = "status" | "date" | null;
@@ -41,11 +40,8 @@ export function TaskCardQuickActions({
   status,
   dueDate,
   todayIso,
-  href,
-  onOpen,
   onStatusChange,
   onDueDateChange,
-  onBeforeStatusChange,
   allowDueDate = true,
   dueDateLocked = false,
 }: {
@@ -55,12 +51,8 @@ export function TaskCardQuickActions({
   status: TaskStatus;
   dueDate: string | null;
   todayIso: string;
-  href?: string;
-  onOpen?: () => void;
   onStatusChange: (status: TaskStatus) => void;
   onDueDateChange: (dueDate: string | null) => void;
-  /** Return false to handle the change elsewhere and skip the save. */
-  onBeforeStatusChange?: (status: TaskStatus) => boolean;
   /** Questions and similar types cannot be scheduled. */
   allowDueDate?: boolean;
   /** Admin chose this date, so priority rescheduling leaves it in place. */
@@ -136,15 +128,6 @@ export function TaskCardQuickActions({
     };
   }, [menu, error, pending, dueValue]);
 
-  function openTask() {
-    setMenu(null);
-    if (onOpen) {
-      onOpen();
-      return;
-    }
-    if (href) router.push(href);
-  }
-
   function toggle(next: Menu) {
     setError(null);
     setMenu((current) => (current === next ? null : next));
@@ -152,10 +135,6 @@ export function TaskCardQuickActions({
 
   async function changeStatus(next: TaskStatus) {
     if (next === status) {
-      setMenu(null);
-      return;
-    }
-    if (onBeforeStatusChange && !onBeforeStatusChange(next)) {
       setMenu(null);
       return;
     }
@@ -247,16 +226,6 @@ export function TaskCardQuickActions({
                 {error ? (
                   <div className="mt-1 border-t border-[var(--border)] px-1.5 pt-2">
                     <p className="text-xs text-[var(--danger)]">{error}</p>
-                    {error === THEME_DEPLOY_REQUIRED_MESSAGE &&
-                    (onOpen || href) ? (
-                      <button
-                        type="button"
-                        onClick={openTask}
-                        className="mt-1.5 text-xs font-medium text-[var(--accent)] hover:underline"
-                      >
-                        Open task
-                      </button>
-                    ) : null}
                   </div>
                 ) : null}
               </div>

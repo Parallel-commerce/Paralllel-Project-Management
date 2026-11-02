@@ -25,9 +25,9 @@ import {
   type TaskMoveTarget,
 } from "@/lib/actions/projects";
 import { listThemeDeploys } from "@/lib/actions/theme-deploys";
+import type { CommentWithAuthor } from "@/lib/load-task-comments";
 import { personDisplayName } from "@/lib/person";
 import {
-  THEME_DEPLOY_REQUIRED_MESSAGE,
   themeCommitChoiceFromTask,
   themeDeploysEnabled,
   type ThemeDeploysState,
@@ -87,6 +87,7 @@ export function TaskModal({
   canTrackTime = false,
   isTimeAdmin = false,
   runningEntry = null,
+  initialComments = null,
   initialReplyCommentId = null,
   highlightSubtaskId = null,
   contextLabel = null,
@@ -108,6 +109,7 @@ export function TaskModal({
   canTrackTime?: boolean;
   isTimeAdmin?: boolean;
   runningEntry?: TimeEntryRow | null;
+  initialComments?: CommentWithAuthor[] | null;
   initialReplyCommentId?: string | null;
   highlightSubtaskId?: string | null;
   contextLabel?: string | null;
@@ -135,9 +137,20 @@ export function TaskModal({
     () => Boolean(initialReplyCommentId),
   );
   const [commentCount, setCommentCount] = useState<number | null>(null);
+  const [panelsReady, setPanelsReady] = useState(false);
+  const [panelsTaskId, setPanelsTaskId] = useState(task?.id ?? null);
+  const taskResetKey = `${task?.id ?? ""}:${initialReplyCommentId ?? ""}:${task?.task_type ?? ""}:${listId}`;
+  const [taskResetKeySeen, setTaskResetKeySeen] = useState(taskResetKey);
+  if ((task?.id ?? null) !== panelsTaskId) {
+    setPanelsTaskId(task?.id ?? null);
+    setPanelsReady(false);
+  }
   const [themeDeploys, setThemeDeploys] = useState<ThemeDeploysState | null>(
     themeDeploysProp,
   );
+  if (themeDeploysProp && themeDeploys !== themeDeploysProp) {
+    setThemeDeploys(themeDeploysProp);
+  }
   const [themeCommit, setThemeCommit] = useState(() =>
     themeCommitChoiceFromTask(task ?? {}),
   );
@@ -174,17 +187,24 @@ export function TaskModal({
     setSaveState("idle");
   }, [mode, task?.id]);
 
-  useEffect(() => {
+  if (taskResetKey !== taskResetKeySeen) {
+    setTaskResetKeySeen(taskResetKey);
     setCommentCount(null);
     setMobileCommentsOpen(Boolean(initialReplyCommentId));
     setThemeCommit(themeCommitChoiceFromTask(task ?? {}));
     setSelectedType(task?.task_type ?? "");
     setListChoice(listId);
     setMovingList(false);
-  }, [task?.id, initialReplyCommentId, task?.task_type, listId]);
+  }
 
   useEffect(() => {
     if (mode !== "edit") return;
+    const timer = window.setTimeout(() => setPanelsReady(true), 1500);
+    return () => window.clearTimeout(timer);
+  }, [mode, task?.id]);
+
+  useEffect(() => {
+    if (mode !== "edit" || !panelsReady) return;
     let cancelled = false;
     void listTaskMoveTargets(projectId).then((result) => {
       if (!cancelled) setMoveLists(result.lists);
@@ -192,13 +212,11 @@ export function TaskModal({
     return () => {
       cancelled = true;
     };
-  }, [mode, projectId]);
+  }, [mode, projectId, panelsReady]);
 
   useEffect(() => {
-    if (themeDeploysProp) {
-      setThemeDeploys(themeDeploysProp);
-      return;
-    }
+    if (themeDeploysProp) return;
+    if (mode === "edit" && !panelsReady) return;
     let cancelled = false;
     void listThemeDeploys(projectId).then((result) => {
       if (!cancelled) setThemeDeploys(result);
@@ -206,7 +224,7 @@ export function TaskModal({
     return () => {
       cancelled = true;
     };
-  }, [projectId, themeDeploysProp]);
+  }, [projectId, themeDeploysProp, mode, panelsReady]);
 
   useEffect(() => {
     return () => {
@@ -241,17 +259,6 @@ export function TaskModal({
     }
 
     const formData = new FormData(form);
-    const nextStatus = String(formData.get("status") ?? "todo");
-    if (
-      themeDeploysEnabled(themeDeploys) &&
-      nextStatus === "done" &&
-      task.status !== "done" &&
-      !themeCommit
-    ) {
-      setError(THEME_DEPLOY_REQUIRED_MESSAGE);
-      setSaveState("error");
-      return;
-    }
 
     setSaveState("saving");
     startTransition(async () => {
@@ -325,20 +332,6 @@ export function TaskModal({
       }
       if (snapshot !== lastSavedSnapshotRef.current) {
         const formData = new FormData(formRef.current);
-        const nextStatus = String(formData.get("status") ?? "todo");
-        if (
-          themeDeploysEnabled(themeDeploys) &&
-          nextStatus === "done" &&
-          task.status !== "done" &&
-          !themeCommit
-        ) {
-          setError(THEME_DEPLOY_REQUIRED_MESSAGE);
-          setSaveState("error");
-          setListChoice(listId);
-          setListSelectKey((value) => value + 1);
-          setMovingList(false);
-          return;
-        }
         const saved = await updateTask(projectId, listId, task.id, formData);
         if (saved?.error) {
           setError(saved.error);
@@ -546,15 +539,6 @@ export function TaskModal({
                   return;
                 }
                 const formData = new FormData(event.currentTarget);
-                const nextStatus = String(formData.get("status") ?? "todo");
-                if (
-                  themeDeploysEnabled(themeDeploys) &&
-                  nextStatus === "done" &&
-                  !themeCommit
-                ) {
-                  setError(THEME_DEPLOY_REQUIRED_MESSAGE);
-                  return;
-                }
                 startTransition(async () => {
                   const result = await createTask(projectId, listId, formData);
                   if (result && "error" in result) {
@@ -922,7 +906,7 @@ export function TaskModal({
               </div>
             </form>
 
-            {mode === "edit" && task ? (
+            {mode === "edit" && task && panelsReady ? (
               <>
                 <TaskSubtasks
                   projectId={projectId}
@@ -975,9 +959,11 @@ export function TaskModal({
                 taskId={task.id}
                 currentUserId={currentUserId}
                 members={members}
+                initialComments={initialComments}
                 initialReplyToId={initialReplyCommentId}
                 onClose={() => setMobileCommentsOpen(false)}
                 onCountChange={setCommentCount}
+                onSettled={() => setPanelsReady(true)}
               />
             </aside>
           ) : null}

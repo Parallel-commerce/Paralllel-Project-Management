@@ -11,6 +11,7 @@ import { StatusCountTag } from "@/components/status-tag";
 import { TaskBoard } from "@/components/task-board";
 import { requireSessionUser } from "@/lib/auth";
 import { loadListBoardPayload } from "@/lib/load-list-board";
+import { loadTaskComments } from "@/lib/load-task-comments";
 import {
   loadNextWorkTask,
   loadProjectPlanType,
@@ -154,8 +155,14 @@ export default async function ProjectPage({
   const primaryList = lists?.[0] ?? null;
   const extraLists = (lists ?? []).slice(1);
 
-  const [{ data: invites }, { data: statRows }, planType, nextWork, board] =
-    await Promise.all([
+  const [
+    { data: invites },
+    { data: statRows },
+    planType,
+    nextWork,
+    board,
+    commentResult,
+  ] = await Promise.all([
       isAdmin
         ? supabase
             .from("project_invites")
@@ -185,6 +192,9 @@ export default async function ProjectPage({
             isPlatformAdmin,
             scheduledWeekdaysSource: project,
           })
+        : Promise.resolve(null),
+      initialTaskId
+        ? loadTaskComments(supabase, initialTaskId)
         : Promise.resolve(null),
     ]);
 
@@ -300,6 +310,9 @@ export default async function ProjectPage({
             defaultAssigneeId={board.defaultAssigneeId}
             currentUserId={user.id}
             initialTaskId={initialTaskId ?? null}
+            initialComments={
+              commentResult && !commentResult.error ? commentResult.comments : null
+            }
             initialReplyCommentId={initialReplyCommentId ?? null}
             canTrackTime={board.canTrackTime}
             isTimeAdmin={board.isAdmin}

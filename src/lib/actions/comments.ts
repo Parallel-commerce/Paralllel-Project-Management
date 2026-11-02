@@ -9,7 +9,7 @@ import {
 } from "@/lib/mentions";
 import { logActivity, notifyUser } from "@/lib/notify";
 import { personDisplayName } from "@/lib/person";
-import { profileAvatarPublicUrl } from "@/lib/profile-avatar";
+import { loadTaskComments } from "@/lib/load-task-comments";
 import { createClient } from "@/lib/supabase/server";
 import {
   COMMENT_IMAGE_MAX_BYTES,
@@ -19,7 +19,8 @@ import {
   safeAttachmentFileName,
   TASK_ATTACHMENT_BUCKET,
 } from "@/lib/task-attachments";
-import type { TaskCommentAttachment } from "@/types/database";
+
+export type { CommentAuthor, CommentWithAuthor } from "@/lib/load-task-comments";
 
 async function requireUser() {
   const supabase = await createClient();
@@ -32,118 +33,9 @@ async function requireUser() {
   return { supabase, user };
 }
 
-export type CommentAuthor = {
-  id: string;
-  email: string;
-  full_name: string | null;
-  deleted_at: string | null;
-  avatar_url: string | null;
-};
-
-export type CommentWithAuthor = {
-  id: string;
-  task_id: string;
-  parent_id: string | null;
-  body: string;
-  created_by: string;
-  created_at: string;
-  author: CommentAuthor | null;
-  attachments: TaskCommentAttachment[];
-};
-
-function mapAuthor(
-  profile:
-    | {
-        id: string;
-        email: string;
-        full_name: string | null;
-        deleted_at?: string | null;
-        avatar_path: string | null;
-        updated_at?: string;
-      }
-    | null
-    | undefined,
-): CommentAuthor | null {
-  if (!profile) return null;
-  const baseUrl = profile.deleted_at
-    ? null
-    : profileAvatarPublicUrl(profile.avatar_path);
-  const avatarUrl = baseUrl
-    ? `${baseUrl}?v=${encodeURIComponent(profile.updated_at ?? "")}`
-    : null;
-  return {
-    id: profile.id,
-    email: profile.email,
-    full_name: profile.full_name,
-    deleted_at: profile.deleted_at ?? null,
-    avatar_url: avatarUrl,
-  };
-}
-
-export async function listTaskComments(
-  taskId: string,
-): Promise<{ comments: CommentWithAuthor[]; error?: string }> {
+export async function listTaskComments(taskId: string) {
   const { supabase } = await requireUser();
-
-  const { data, error } = await supabase
-    .from("task_comments")
-    .select(
-      "id, task_id, parent_id, body, created_by, created_at, profiles!task_comments_created_by_fkey(id, email, full_name, deleted_at, avatar_path, updated_at)",
-    )
-    .eq("task_id", taskId)
-    .order("created_at", { ascending: true });
-
-  if (error) {
-    return { comments: [], error: error.message };
-  }
-
-  const comments: CommentWithAuthor[] = (data ?? []).map((row) => {
-    const profile = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
-    return {
-      id: row.id,
-      task_id: row.task_id,
-      parent_id: row.parent_id,
-      body: row.body,
-      created_by: row.created_by,
-      created_at: row.created_at,
-      author: mapAuthor(
-        profile
-          ? {
-              id: profile.id as string,
-              email: profile.email as string,
-              full_name: (profile.full_name as string | null) ?? null,
-              deleted_at: (profile.deleted_at as string | null) ?? null,
-              avatar_path: (profile.avatar_path as string | null) ?? null,
-              updated_at: (profile.updated_at as string | undefined) ?? undefined,
-            }
-          : null,
-      ),
-      attachments: [],
-    };
-  });
-
-  const commentIds = comments.map((comment) => comment.id);
-  if (commentIds.length > 0) {
-    const { data: attachmentRows } = await supabase
-      .from("task_comment_attachments")
-      .select(
-        "id, comment_id, file_path, file_name, content_type, size_bytes, uploaded_by, created_at",
-      )
-      .in("comment_id", commentIds)
-      .order("created_at", { ascending: true });
-
-    const byComment = new Map<string, TaskCommentAttachment[]>();
-    for (const row of (attachmentRows ?? []) as TaskCommentAttachment[]) {
-      const list = byComment.get(row.comment_id) ?? [];
-      list.push(row);
-      byComment.set(row.comment_id, list);
-    }
-    for (const comment of comments) {
-      comment.attachments = byComment.get(comment.id) ?? [];
-    }
-  }
-
-  return { comments };
+  return loadTaskComments(supabase, taskId);
 }
 
 function commentErrorMessage(message: string) {

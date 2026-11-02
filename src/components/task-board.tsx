@@ -22,6 +22,8 @@ import { CSS } from "@dnd-kit/utilities";
 import { createContext, useContext, useMemo, useState, useTransition, type ReactNode } from "react";
 
 import { MyWorkCalendar } from "@/components/my-work-calendar";
+import type { CommentWithAuthor } from "@/lib/load-task-comments";
+import { prefetchTaskComments } from "@/lib/task-comment-cache";
 import { TaskCardQuickActions } from "@/components/task-card-actions";
 import {
   TaskSubtaskExpander,
@@ -29,7 +31,6 @@ import {
 } from "@/components/task-subtasks";
 import { TaskTypeTag } from "@/components/task-type-tag";
 import { taskTypeLabel, taskTypeOmitsDueDate } from "@/lib/task-type";
-import { ThemeDeploySelect } from "@/components/theme-deploy-select";
 import {
   TaskModal,
   type ProfileOption,
@@ -49,13 +50,7 @@ import { sortTasksByImportance } from "@/lib/sort-tasks";
 import { formatScheduledWeekdays } from "@/lib/scheduled-weekdays";
 import { importanceLabel } from "@/lib/task-importance";
 import { taskStatusColors } from "@/lib/task-status";
-import {
-  hasThemeDeployChoice,
-  THEME_COMMIT_NONE,
-  THEME_DEPLOY_REQUIRED_MESSAGE,
-  themeDeploysEnabled,
-  type ThemeDeploysState,
-} from "@/lib/theme-deploy";
+import { type ThemeDeploysState } from "@/lib/theme-deploy";
 import { TASK_STATUSES, TASK_TYPES, type TaskStatus, type TaskType } from "@/types/database";
 
 export type { TaskWithPeople };
@@ -86,7 +81,6 @@ type QuickEdit = {
   today: string;
   canSchedule: boolean;
   patchTask: (taskId: string, patch: TaskPatch) => void;
-  prepareStatusChange: (task: TaskWithPeople, next: TaskStatus) => boolean;
 };
 
 const QuickEditContext = createContext<QuickEdit | null>(null);
@@ -168,6 +162,7 @@ function TaskCard({
   return (
     <article
       ref={setNodeRef}
+      onPointerEnter={() => prefetchTaskComments(task.id)}
       className={`rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 shadow-sm ${
         isDragging || dragging ? "opacity-40" : ""
       }`}
@@ -233,7 +228,6 @@ function TaskCard({
             status={task.status}
             dueDate={task.due_date}
             todayIso={today}
-            onOpen={onOpen}
             allowDueDate={
               quickEdit.canSchedule && !taskTypeOmitsDueDate(task.task_type)
             }
@@ -244,9 +238,6 @@ function TaskCard({
                 due_date: dueDate,
                 due_date_locked: !!dueDate,
               })
-            }
-            onBeforeStatusChange={(status) =>
-              quickEdit.prepareStatusChange(task, status)
             }
           />
         </div>
@@ -340,7 +331,6 @@ function TaskListRowContent({
             status={task.status}
             dueDate={task.due_date}
             todayIso={today}
-            onOpen={onOpen}
             allowDueDate={
               quickEdit.canSchedule && !taskTypeOmitsDueDate(task.task_type)
             }
@@ -351,9 +341,6 @@ function TaskListRowContent({
                 due_date: dueDate,
                 due_date_locked: !!dueDate,
               })
-            }
-            onBeforeStatusChange={(status) =>
-              quickEdit.prepareStatusChange(task, status)
             }
           />
         ) : (
@@ -376,7 +363,10 @@ function TaskListRow({
   trackedSeconds?: number;
 }) {
   return (
-    <li className="px-3 py-3 hover:bg-[var(--surface)]/80">
+    <li
+      onPointerEnter={() => prefetchTaskComments(task.id)}
+      className="px-3 py-3 hover:bg-[var(--surface)]/80"
+    >
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
         <TaskListRowContent
           task={task}
@@ -410,6 +400,7 @@ function SortableTaskListRow({
   return (
     <li
       ref={setNodeRef}
+      onPointerEnter={() => prefetchTaskComments(task.id)}
       style={{
         transform: CSS.Transform.toString(transform),
         transition,
@@ -687,41 +678,6 @@ function StatusColumn({
   );
 }
 
-function optimisticDone(
-  task: TaskWithPeople,
-  choice: string,
-  deploys: ThemeDeploysState | null,
-): TaskWithPeople {
-  if (choice === THEME_COMMIT_NONE) {
-    return {
-      ...task,
-      status: "done",
-      completed_at: task.completed_at ?? new Date().toISOString(),
-      theme_commit_sha: null,
-      theme_commit_message: null,
-      theme_commit_url: null,
-      theme_committed_at: null,
-      theme_commit_none: true,
-    };
-  }
-
-  const commit =
-    deploys && deploys.enabled
-      ? deploys.commits.find((item) => item.sha === choice)
-      : undefined;
-
-  return {
-    ...task,
-    status: "done",
-    completed_at: task.completed_at ?? new Date().toISOString(),
-    theme_commit_sha: choice,
-    theme_commit_message: commit?.message ?? task.theme_commit_message,
-    theme_commit_url: commit?.url ?? task.theme_commit_url,
-    theme_committed_at: commit?.committedAt ?? task.theme_committed_at,
-    theme_commit_none: false,
-  };
-}
-
 export function TaskBoard({
   projectId,
   listId,
@@ -731,6 +687,7 @@ export function TaskBoard({
   currentUserId,
   defaultAssigneeId = null,
   initialTaskId,
+  initialComments = null,
   initialSubtaskId = null,
   initialReplyCommentId = null,
   canTrackTime = false,
@@ -749,6 +706,7 @@ export function TaskBoard({
   currentUserId: string;
   defaultAssigneeId?: string | null;
   initialTaskId?: string | null;
+  initialComments?: CommentWithAuthor[] | null;
   initialSubtaskId?: string | null;
   initialReplyCommentId?: string | null;
   canTrackTime?: boolean;
@@ -769,9 +727,6 @@ export function TaskBoard({
     initialSubtaskId ?? null,
   );
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [pendingDone, setPendingDone] = useState<TaskWithPeople | null>(null);
-  const [pendingChoice, setPendingChoice] = useState("");
-  const [pendingError, setPendingError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -945,17 +900,6 @@ export function TaskBoard({
     const current = tasks.find((task) => task.id === taskId);
     if (!current || current.status === nextStatus) return;
 
-    if (
-      nextStatus === "done" &&
-      themeDeploysEnabled(themeDeploys) &&
-      !hasThemeDeployChoice(current)
-    ) {
-      setPendingDone(current);
-      setPendingChoice("");
-      setPendingError(null);
-      return;
-    }
-
     setTasks((prev) =>
       prev.map((task) => {
         if (task.id !== taskId) return task;
@@ -986,55 +930,6 @@ export function TaskBoard({
     });
   }
 
-  function closePendingDone() {
-    setPendingDone(null);
-    setPendingChoice("");
-    setPendingError(null);
-  }
-
-  function confirmPendingDone() {
-    if (!pendingDone) return;
-    const choice = pendingChoice;
-    if (!choice) {
-      setPendingError(THEME_DEPLOY_REQUIRED_MESSAGE);
-      return;
-    }
-
-    const taskId = pendingDone.id;
-    const current = pendingDone;
-    const next = optimisticDone(current, choice, themeDeploys);
-    setTasks((prev) =>
-      prev.map((task) => (task.id === taskId ? next : task)),
-    );
-    closePendingDone();
-
-    startTransition(async () => {
-      const result = await updateTaskStatus(
-        projectId,
-        listId,
-        taskId,
-        "done",
-        choice,
-      );
-      if (result?.error) {
-        setPendingDone(current);
-        setPendingChoice(choice);
-        setPendingError(result.error);
-        setTasks(initialTasks);
-        return;
-      }
-      if (result.theme) {
-        setTasks((prev) =>
-          prev.map((task) =>
-            task.id === taskId
-              ? { ...task, status: "done", ...result.theme }
-              : task,
-          ),
-        );
-      }
-    });
-  }
-
   function patchTask(taskId: string, patch: TaskPatch) {
     setTasks((prev) =>
       prev.map((task) => {
@@ -1050,20 +945,6 @@ export function TaskBoard({
     );
   }
 
-  function prepareStatusChange(task: TaskWithPeople, next: TaskStatus) {
-    if (
-      next === "done" &&
-      themeDeploysEnabled(themeDeploys) &&
-      !hasThemeDeployChoice(task)
-    ) {
-      setPendingDone(task);
-      setPendingChoice("");
-      setPendingError(null);
-      return false;
-    }
-    return true;
-  }
-
   const today = todayIso();
   const quickEdit: QuickEdit = {
     projectId,
@@ -1071,7 +952,6 @@ export function TaskBoard({
     today,
     canSchedule: allowOverbook,
     patchTask,
-    prepareStatusChange,
   };
 
   function openTask(task: TaskWithPeople) {
@@ -1296,12 +1176,8 @@ export function TaskBoard({
               openTask(match);
               if (match.due_date) setSelectedDay(match.due_date.slice(0, 10));
             }}
+            onPrefetchTask={prefetchTaskComments}
             onTaskChange={patchTask}
-            onBeforeStatusChange={(task, next) => {
-              const full = tasks.find((item) => item.id === task.id);
-              if (!full) return true;
-              return prepareStatusChange(full, next);
-            }}
             showContext={false}
             highlightedWeekdays={scheduledWeekdays}
             canEditDueDate={allowOverbook}
@@ -1428,6 +1304,9 @@ export function TaskBoard({
           canTrackTime={canTrackTime}
           isTimeAdmin={isTimeAdmin}
           runningEntry={runningEntry}
+          initialComments={
+            initialTaskId && editing.id === initialTaskId ? initialComments : null
+          }
           initialReplyCommentId={initialReplyCommentId}
           highlightSubtaskId={focusedSubtaskId}
           scheduledWeekdays={scheduledWeekdays}
@@ -1439,62 +1318,6 @@ export function TaskBoard({
             setFocusedSubtaskId(null);
           }}
         />
-      ) : null}
-
-      {pendingDone && themeDeploysEnabled(themeDeploys) ? (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4"
-          onClick={closePendingDone}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="theme-deploy-done-title"
-            className="w-full max-w-lg rounded-t-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-lg sm:rounded-xl sm:p-6"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <h2
-              id="theme-deploy-done-title"
-              className="font-display text-xl tracking-tight"
-            >
-              Select theme deploy
-            </h2>
-            <p className="mt-1 text-sm text-[var(--muted)]">
-              {pendingDone.key ? `${pendingDone.key} · ` : ""}
-              {pendingDone.title}
-            </p>
-            <div className="mt-4">
-              <ThemeDeploySelect
-                id="kanban-theme-deploy"
-                value={pendingChoice}
-                commits={themeDeploys.commits}
-                currentSha={pendingDone.theme_commit_sha}
-                currentMessage={pendingDone.theme_commit_message}
-                error={pendingError ?? themeDeploys.error}
-                onChange={(value) => {
-                  setPendingChoice(value);
-                  setPendingError(null);
-                }}
-              />
-            </div>
-            <div className="mt-5 flex flex-wrap justify-end gap-2">
-              <button
-                type="button"
-                onClick={closePendingDone}
-                className="rounded-md border border-[var(--border)] px-4 py-2 text-sm hover:bg-[var(--surface-2)]"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={confirmPendingDone}
-                className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white hover:bg-[var(--accent-hover)]"
-              >
-                Mark done
-              </button>
-            </div>
-          </div>
-        </div>
       ) : null}
     </div>
     </BoardSubtaskContext.Provider>

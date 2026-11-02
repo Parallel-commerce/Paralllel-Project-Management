@@ -17,6 +17,8 @@ import {
   type TaskWithPeople,
 } from "@/components/task-modal";
 import { TaskWorkLink } from "@/components/task-work-link";
+import type { CommentWithAuthor } from "@/lib/load-task-comments";
+import { prefetchTaskComments } from "@/lib/task-comment-cache";
 import type { TaskStatus } from "@/types/database";
 import type { TimeEntryRow } from "@/components/time-tracking-panel";
 
@@ -167,6 +169,7 @@ export function MyWorkView({
   currentUserId,
   todayIso,
   initialTaskId,
+  initialComments = null,
   projectContext,
   runningEntry,
   adminProjectIds = [],
@@ -179,6 +182,7 @@ export function MyWorkView({
   currentUserId: string;
   todayIso: string;
   initialTaskId?: string | null;
+  initialComments?: CommentWithAuthor[] | null;
   projectContext: Record<string, ProjectWorkContext>;
   runningEntry: TimeEntryRow | null;
   adminProjectIds?: string[];
@@ -355,6 +359,7 @@ export function MyWorkView({
               const match = tasks.find((task) => task.id === taskId);
               if (match) openTask(match);
             }}
+            onPrefetchTask={prefetchTaskComments}
           />
           {tasks.length === 0 && subtasks.length === 0 ? (
             <p className="mt-4 text-sm text-[var(--muted)]">
@@ -365,7 +370,10 @@ export function MyWorkView({
               <h2 className="text-sm font-medium">No due date</h2>
               <ul className="mt-2 max-w-3xl space-y-2">
                 {undated.map((task) => (
-                  <li key={task.id}>
+                  <li
+                    key={task.id}
+                    onPointerEnter={() => prefetchTaskComments(task.id)}
+                  >
                     <TaskWorkLink
                       title={task.title}
                       status={task.status}
@@ -417,7 +425,10 @@ export function MyWorkView({
                   </h2>
                   <ul className="mt-2 space-y-2">
                     {section.tasks.map((task) => (
-                      <li key={task.id}>
+                      <li
+                        key={task.id}
+                        onPointerEnter={() => prefetchTaskComments(task.id)}
+                      >
                         <TaskWorkLink
                           title={task.title}
                           status={task.status}
@@ -523,6 +534,9 @@ export function MyWorkView({
           members={membersForTask(editing, editingContext)}
           currentUserId={currentUserId}
           task={editing}
+          initialComments={
+            initialTaskId && editing.id === initialTaskId ? initialComments : null
+          }
           canTrackTime={editingContext?.canTrackTime ?? false}
           isTimeAdmin={editingContext?.isTimeAdmin ?? false}
           runningEntry={runningEntry}

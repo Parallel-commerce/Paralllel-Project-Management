@@ -5,6 +5,7 @@ import { ListSettings } from "@/components/list-settings";
 import { TaskBoard } from "@/components/task-board";
 import { requireSessionUser } from "@/lib/auth";
 import { loadListBoardPayload } from "@/lib/load-list-board";
+import { loadTaskComments } from "@/lib/load-task-comments";
 import type { ProjectRole } from "@/types/database";
 
 export default async function ListBoardPage({
@@ -77,20 +78,25 @@ export default async function ListBoardPage({
   const role = (membership?.role ?? "client") as ProjectRole;
   const isPlatformAdmin = !!profile?.is_platform_admin;
 
-  const board = await loadListBoardPayload(supabase, {
-    projectId: id,
-    listId,
-    userId: user.id,
-    list: {
-      id: list.id,
-      name: list.name,
-      visibility: list.visibility,
-      created_by: list.created_by,
-    },
-    role,
-    isPlatformAdmin,
-    scheduledWeekdaysSource: project,
-  });
+  const [board, commentResult] = await Promise.all([
+    loadListBoardPayload(supabase, {
+      projectId: id,
+      listId,
+      userId: user.id,
+      list: {
+        id: list.id,
+        name: list.name,
+        visibility: list.visibility,
+        created_by: list.created_by,
+      },
+      role,
+      isPlatformAdmin,
+      scheduledWeekdaysSource: project,
+    }),
+    initialTaskId
+      ? loadTaskComments(supabase, initialTaskId)
+      : Promise.resolve(null),
+  ]);
 
   return (
     <div>
@@ -131,6 +137,9 @@ export default async function ListBoardPage({
           defaultAssigneeId={board.defaultAssigneeId}
           currentUserId={user.id}
           initialTaskId={initialTaskId ?? null}
+          initialComments={
+            commentResult && !commentResult.error ? commentResult.comments : null
+          }
           initialReplyCommentId={initialReplyCommentId ?? null}
           canTrackTime={board.canTrackTime}
           isTimeAdmin={board.isAdmin}

@@ -171,8 +171,6 @@ export function TaskWorkLink({
               status={status}
               dueDate={dueDate}
               todayIso={todayIso}
-              href={href}
-              onOpen={onOpen}
               allowDueDate={canEditDueDate && !taskTypeOmitsDueDate(taskType)}
               dueDateLocked={dueDateLocked}
               onStatusChange={(next) => {
