@@ -19,6 +19,7 @@ const PAGE_SIZE = 100;
 const MAX_PAGES = 80;
 const METAFIELD_BATCH = 25;
 const TITLE_PATTERN = /^(.+?)\s*\(([^)]+)\)\s*$/;
+const NON_MINT_PREFIX = /^\*NON MINT\*\s*/i;
 
 type PageInfo = { hasNextPage: boolean; endCursor: string | null };
 
@@ -40,6 +41,7 @@ type ColourGroup = {
   name: string;
   handle: string;
   productIds: string[];
+  orderMatters?: boolean;
 };
 
 export function parseColourTitle(title: string) {
@@ -49,6 +51,15 @@ export function parseColourTitle(title: string) {
   const colour = match[2].trim();
   if (!baseName || !colour) return null;
   return { baseName, colour };
+}
+
+export function parseNonMintTitle(title: string) {
+  const text = title.trim().replace(/\s+/g, " ");
+  const match = text.match(NON_MINT_PREFIX);
+  if (!match) return null;
+  const base = text.slice(match[0].length).replace(/\s+/g, " ").trim();
+  if (!base) return null;
+  return { base };
 }
 
 export function colourGroupHandle(key: string) {
@@ -96,16 +107,61 @@ function uniqueHandle(key: string, usedHandles: Map<string, string>) {
   throw new Error(`Could not build a unique colour group handle for ${key}.`);
 }
 
+function collapseSpaces(title: string) {
+  return title.trim().replace(/\s+/g, " ");
+}
+
 export function buildColourGroups(
   products: { id: string; title: string; status: string }[],
 ) {
+  const usedHandles = new Map<string, string>();
+  const groups: ColourGroup[] = [];
+  const paired = new Set<string>();
+  const mints = new Map<string, { id: string; title: string }[]>();
+  const nonMints = new Map<string, { id: string; title: string }[]>();
+
+  for (const product of products) {
+    if (product.status === "ARCHIVED") continue;
+    const nonMint = parseNonMintTitle(product.title);
+    if (nonMint) {
+      const key = groupKey(nonMint.base);
+      const list = nonMints.get(key) ?? [];
+      list.push({ id: product.id, title: product.title });
+      nonMints.set(key, list);
+      continue;
+    }
+    const title = collapseSpaces(product.title);
+    if (!title) continue;
+    const key = groupKey(title);
+    const list = mints.get(key) ?? [];
+    list.push({ id: product.id, title });
+    mints.set(key, list);
+  }
+
+  for (const [key, nones] of nonMints) {
+    const twins = mints.get(key) ?? [];
+    if (twins.length !== 1 || nones.length !== 1) continue;
+    const mint = twins[0];
+    const none = nones[0];
+    paired.add(mint.id);
+    paired.add(none.id);
+    groups.push({
+      key: `condition:${key}`,
+      name: mint.title,
+      handle: uniqueHandle(key, usedHandles),
+      productIds: [mint.id, none.id],
+      orderMatters: true,
+    });
+  }
+
   const buckets = new Map<
     string,
     { names: Map<string, number>; productIds: string[]; colours: Set<string> }
   >();
 
   for (const product of products) {
-    if (product.status === "ARCHIVED") continue;
+    if (product.status === "ARCHIVED" || paired.has(product.id)) continue;
+    if (parseNonMintTitle(product.title)) continue;
     const parsed = parseColourTitle(product.title);
     if (!parsed) continue;
     const key = groupKey(parsed.baseName);
@@ -119,9 +175,6 @@ export function buildColourGroups(
     bucket.colours.add(groupKey(parsed.colour));
     buckets.set(key, bucket);
   }
-
-  const usedHandles = new Map<string, string>();
-  const groups: ColourGroup[] = [];
 
   for (const [key, bucket] of buckets) {
     if (bucket.colours.size < 2) continue;
@@ -168,6 +221,10 @@ function sameIds(left: string[], right: string[]) {
   return right.every((id) => ids.has(id));
 }
 
+function sameOrderedIds(left: string[], right: string[]) {
+  return left.length === right.length && left.every((id, index) => id === right[index]);
+}
+
 function productLabel(id: string, titles: Map<string, string>) {
   return titles.get(id) ?? "A product that is no longer in the catalogue";
 }
@@ -197,7 +254,7 @@ export function planColourGroupSync(
   for (const group of desired) {
     if (assigned.has(group.key)) continue;
     const hit = existing.find(
-      (item) => unmatched.has(item.id) && groupKey(item.name) === group.key,
+      (item) => unmatched.has(item.id) && groupKey(item.name) === groupKey(group.name),
     );
     if (hit) claim(group.key, hit.id);
   }
@@ -237,7 +294,11 @@ export function planColourGroupSync(
     planned.push({
       ...group,
       existingId,
-      productsChanged: !stored || !sameIds(stored.productIds, group.productIds),
+      productsChanged:
+        !stored ||
+        !(group.orderMatters
+          ? sameOrderedIds(stored.productIds, group.productIds)
+          : sameIds(stored.productIds, group.productIds)),
       nameChanged: !stored || stored.name !== group.name,
     });
 

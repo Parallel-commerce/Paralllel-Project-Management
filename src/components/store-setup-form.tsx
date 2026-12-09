@@ -392,14 +392,16 @@ export function StoreSetupForm({
 
       {connected && connection ? (
         <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
-          <h2 className="font-medium">Colour groups</h2>
+          <h2 className="font-medium">Variant groups</h2>
           <p className="mt-1 text-sm text-[var(--muted)]">
-            A group is created when two or more colours share a name, such as{" "}
-            <span className="text-[var(--foreground)]">Name (Colour)</span>. A single
-            colour stays ungrouped. Each run adds a colour when another one of that
-            name appears, removes products that have gone, and deletes a group that
-            no longer has two colours. The summary names what was created, added,
-            and removed.
+            Sync variants links the products the storefront shows as one choice.
+            A condition pair is a product and the same title with a leading{" "}
+            <span className="text-[var(--foreground)]">*NON MINT*</span>. Mint is
+            listed first, then Non mint. A colour group is two or more products
+            that share a name, such as{" "}
+            <span className="text-[var(--foreground)]">Name (Colour)</span>. A
+            single product stays on its own. Each run adds what is new, removes
+            what has gone, and deletes a group that no longer has two products.
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
             <button
@@ -425,33 +427,39 @@ export function StoreSetupForm({
               {togglingGrouping
                 ? "Saving…"
                 : colourGroupingOn
-                  ? "Turn off colour grouping"
-                  : "Turn on colour grouping"}
+                  ? "Turn off variant sync"
+                  : "Turn on variant sync"}
             </button>
-            {colourGroupingOn ? (
-              <button
-                type="button"
-                disabled={shopifyBusy || !colourGroupingScopesReady}
-                onClick={() => {
-                  setGroupError(null);
-                  setGroupSummary(null);
-                  startGroupingProducts(async () => {
-                    const result = await syncColourGroups(projectId);
-                    if ("error" in result) {
-                      setGroupError(result.error);
+            <button
+              type="button"
+              disabled={shopifyBusy || !colourGroupingScopesReady}
+              onClick={() => {
+                setGroupError(null);
+                setGroupSummary(null);
+                startGroupingProducts(async () => {
+                  if (!colourGroupingOn) {
+                    const enabled = await setColourGroupingEnabled(projectId, true);
+                    if ("error" in enabled) {
+                      setGroupError(enabled.error);
                       return;
                     }
-                    setGroupSummary(result.summary);
+                  }
+                  const result = await syncColourGroups(projectId);
+                  if ("error" in result) {
+                    setGroupError(result.error);
                     router.refresh();
-                  });
-                }}
-                className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
-              >
-                {groupingProducts ? "Grouping…" : "Group products now"}
-              </button>
-            ) : null}
+                    return;
+                  }
+                  setGroupSummary(result.summary);
+                  router.refresh();
+                });
+              }}
+              className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+            >
+              {groupingProducts ? "Syncing…" : "Sync variants"}
+            </button>
           </div>
-          {colourGroupingOn && !colourGroupingScopesReady ? (
+          {!colourGroupingScopesReady ? (
             <p className="mt-3 text-sm text-[var(--muted)]">
               Reconnect the store above. The app permissions are not on the
               current token yet, so grouping stays paused until then.
