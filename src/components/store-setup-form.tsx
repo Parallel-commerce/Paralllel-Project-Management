@@ -13,6 +13,7 @@ import {
   syncColourGroups,
   syncShopifySnapshot,
 } from "@/lib/actions/store";
+import { usesMintGrouping } from "@/lib/replenishment-project";
 import type { ColourGroupMemberList } from "@/lib/shopify/colour-groups";
 import { missingReplenishmentScopes } from "@/lib/shopify/scopes";
 import type { ProjectThemeGit, StoreConnectionPublic } from "@/types/database";
@@ -167,6 +168,7 @@ export function StoreSetupForm({
     groupingProducts ||
     loadingGroups;
   const colourGroupingOn = Boolean(connection?.colour_grouping_enabled);
+  const mintGrouping = usesMintGrouping(projectId);
   const colourGroupingScopesReady = Boolean(
     connection?.scopes?.split(/[,\s]+/).includes("write_products") &&
       connection.scopes.split(/[,\s]+/).includes("write_metaobjects") &&
@@ -392,16 +394,26 @@ export function StoreSetupForm({
 
       {connected && connection ? (
         <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
-          <h2 className="font-medium">Variant groups</h2>
+          <h2 className="font-medium">{mintGrouping ? "Variant groups" : "Colour groups"}</h2>
           <p className="mt-1 text-sm text-[var(--muted)]">
-            Sync variants links the products the storefront shows as one choice.
-            A condition pair is a product and the same title with a leading{" "}
-            <span className="text-[var(--foreground)]">*NON MINT*</span>. Mint is
-            listed first, then Non mint. A colour group is two or more products
-            that share a name, such as{" "}
-            <span className="text-[var(--foreground)]">Name (Colour)</span>. A
-            single product stays on its own. Each run adds what is new, removes
-            what has gone, and deletes a group that no longer has two products.
+            {mintGrouping ? (
+              <>
+                Sync variants pairs a product with the same title when one of
+                them starts with{" "}
+                <span className="text-[var(--foreground)]">*NON MINT*</span>.
+                Mint is listed first. Other title differences, including a
+                name in brackets, stay ungrouped. Each run removes a pair that
+                no longer matches.
+              </>
+            ) : (
+              <>
+                A group is created when two or more colours share a name, such as{" "}
+                <span className="text-[var(--foreground)]">Name (Colour)</span>. A
+                single colour stays ungrouped. Each run adds a colour when another
+                one of that name appears, removes products that have gone, and
+                deletes a group that no longer has two colours.
+              </>
+            )}
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
             <button
@@ -427,39 +439,49 @@ export function StoreSetupForm({
               {togglingGrouping
                 ? "Saving…"
                 : colourGroupingOn
-                  ? "Turn off variant sync"
-                  : "Turn on variant sync"}
+                  ? mintGrouping
+                    ? "Turn off variant sync"
+                    : "Turn off colour grouping"
+                  : mintGrouping
+                    ? "Turn on variant sync"
+                    : "Turn on colour grouping"}
             </button>
-            <button
-              type="button"
-              disabled={shopifyBusy || !colourGroupingScopesReady}
-              onClick={() => {
-                setGroupError(null);
-                setGroupSummary(null);
-                startGroupingProducts(async () => {
-                  if (!colourGroupingOn) {
-                    const enabled = await setColourGroupingEnabled(projectId, true);
-                    if ("error" in enabled) {
-                      setGroupError(enabled.error);
+            {mintGrouping || colourGroupingOn ? (
+              <button
+                type="button"
+                disabled={shopifyBusy || !colourGroupingScopesReady}
+                onClick={() => {
+                  setGroupError(null);
+                  setGroupSummary(null);
+                  startGroupingProducts(async () => {
+                    if (!colourGroupingOn) {
+                      const enabled = await setColourGroupingEnabled(projectId, true);
+                      if ("error" in enabled) {
+                        setGroupError(enabled.error);
+                        return;
+                      }
+                    }
+                    const result = await syncColourGroups(projectId);
+                    if ("error" in result) {
+                      setGroupError(result.error);
+                      router.refresh();
                       return;
                     }
-                  }
-                  const result = await syncColourGroups(projectId);
-                  if ("error" in result) {
-                    setGroupError(result.error);
+                    setGroupSummary(result.summary);
                     router.refresh();
-                    return;
-                  }
-                  setGroupSummary(result.summary);
-                  router.refresh();
-                });
-              }}
-              className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
-            >
-              {groupingProducts ? "Syncing…" : "Sync variants"}
-            </button>
+                  });
+                }}
+                className="rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+              >
+                {groupingProducts
+                  ? "Syncing…"
+                  : mintGrouping
+                    ? "Sync variants"
+                    : "Group products now"}
+              </button>
+            ) : null}
           </div>
-          {!colourGroupingScopesReady ? (
+          {(mintGrouping || colourGroupingOn) && !colourGroupingScopesReady ? (
             <p className="mt-3 text-sm text-[var(--muted)]">
               Reconnect the store above. The app permissions are not on the
               current token yet, so grouping stays paused until then.

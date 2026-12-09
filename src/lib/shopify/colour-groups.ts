@@ -8,6 +8,7 @@ import {
   type GraphQlResponse,
 } from "@/lib/shopify/admin";
 import { decryptSecret } from "@/lib/shopify/crypto";
+import { usesMintGrouping } from "@/lib/replenishment-project";
 import { missingColourGroupScopes } from "@/lib/shopify/scopes";
 
 const MERCHANT_TYPE = "colour_group";
@@ -19,7 +20,7 @@ const PAGE_SIZE = 100;
 const MAX_PAGES = 80;
 const METAFIELD_BATCH = 25;
 const TITLE_PATTERN = /^(.+?)\s*\(([^)]+)\)\s*$/;
-const NON_MINT_PREFIX = /^\*NON MINT\*\s*/i;
+const NON_MINT_PREFIX = /^\*(?:NON MINT|MINT)\*\s*/i;
 
 type PageInfo = { hasNextPage: boolean; endCursor: string | null };
 
@@ -113,45 +114,48 @@ function collapseSpaces(title: string) {
 
 export function buildColourGroups(
   products: { id: string; title: string; status: string }[],
+  mode: "colour" | "mint" = "colour",
 ) {
   const usedHandles = new Map<string, string>();
   const groups: ColourGroup[] = [];
-  const paired = new Set<string>();
-  const mints = new Map<string, { id: string; title: string }[]>();
-  const nonMints = new Map<string, { id: string; title: string }[]>();
 
-  for (const product of products) {
-    if (product.status === "ARCHIVED") continue;
-    const nonMint = parseNonMintTitle(product.title);
-    if (nonMint) {
-      const key = groupKey(nonMint.base);
-      const list = nonMints.get(key) ?? [];
-      list.push({ id: product.id, title: product.title });
-      nonMints.set(key, list);
-      continue;
+  if (mode === "mint") {
+    const mints = new Map<string, { id: string; title: string }[]>();
+    const nonMints = new Map<string, { id: string; title: string }[]>();
+
+    for (const product of products) {
+      if (product.status === "ARCHIVED") continue;
+      const nonMint = parseNonMintTitle(product.title);
+      if (nonMint) {
+        const key = groupKey(nonMint.base);
+        const list = nonMints.get(key) ?? [];
+        list.push({ id: product.id, title: product.title });
+        nonMints.set(key, list);
+        continue;
+      }
+      const title = collapseSpaces(product.title);
+      if (!title) continue;
+      const key = groupKey(title);
+      const list = mints.get(key) ?? [];
+      list.push({ id: product.id, title });
+      mints.set(key, list);
     }
-    const title = collapseSpaces(product.title);
-    if (!title) continue;
-    const key = groupKey(title);
-    const list = mints.get(key) ?? [];
-    list.push({ id: product.id, title });
-    mints.set(key, list);
-  }
 
-  for (const [key, nones] of nonMints) {
-    const twins = mints.get(key) ?? [];
-    if (twins.length !== 1 || nones.length !== 1) continue;
-    const mint = twins[0];
-    const none = nones[0];
-    paired.add(mint.id);
-    paired.add(none.id);
-    groups.push({
-      key: `condition:${key}`,
-      name: mint.title,
-      handle: uniqueHandle(key, usedHandles),
-      productIds: [mint.id, none.id],
-      orderMatters: true,
-    });
+    for (const [key, nones] of nonMints) {
+      const twins = mints.get(key) ?? [];
+      if (twins.length !== 1 || nones.length !== 1) continue;
+      const mint = twins[0];
+      const none = nones[0];
+      groups.push({
+        key: `condition:${key}`,
+        name: mint.title,
+        handle: uniqueHandle(key, usedHandles),
+        productIds: [mint.id, none.id],
+        orderMatters: true,
+      });
+    }
+
+    return groups;
   }
 
   const buckets = new Map<
@@ -160,8 +164,7 @@ export function buildColourGroups(
   >();
 
   for (const product of products) {
-    if (product.status === "ARCHIVED" || paired.has(product.id)) continue;
-    if (parseNonMintTitle(product.title)) continue;
+    if (product.status === "ARCHIVED") continue;
     const parsed = parseColourTitle(product.title);
     if (!parsed) continue;
     const key = groupKey(parsed.baseName);
@@ -1011,7 +1014,10 @@ export async function syncProjectColourGroups(
     const schema = await resolveColourGroupSchema(row.shop_domain, accessToken);
     const products = await fetchProducts(row.shop_domain, accessToken);
     const existing = await fetchMetaobjects(row.shop_domain, accessToken, schema);
-    const groups = buildColourGroups(products);
+    const groups = buildColourGroups(
+      products,
+      usesMintGrouping(projectId) ? "mint" : "colour",
+    );
     const titles = new Map(products.map((product) => [product.id, product.title]));
     const metafieldByProduct = new Map(
       products.map((product) => [product.id, metaobjectGid(product.colourGroup?.value)]),
