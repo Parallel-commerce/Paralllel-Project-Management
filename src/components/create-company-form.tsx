@@ -4,11 +4,18 @@ import { useState, useTransition } from "react";
 
 import { CompanyVerticalField } from "@/components/company-vertical-field";
 import { createCompany } from "@/lib/actions/crm";
+import {
+  formatProjectValue,
+  packageYearValue,
+  SUPPORT_PACKAGES,
+} from "@/lib/project-value";
 import { verticalNamesEqual, type VerticalOption } from "@/lib/verticals";
 import {
   COMPANY_KINDS,
   OPEN_LEAD_STATUSES,
   type CompanyKind,
+  type ProspectValueMode,
+  type SupportPackage,
 } from "@/types/database";
 
 export function CreateCompanyForm({
@@ -28,6 +35,9 @@ export function CreateCompanyForm({
     [],
   );
   const showStatus = kind === "prospect";
+  const [valueMode, setValueMode] = useState<"" | ProspectValueMode>("");
+  const [supportPackage, setSupportPackage] =
+    useState<SupportPackage>("maintain");
 
   return (
     <form
@@ -97,6 +107,57 @@ export function CreateCompanyForm({
               </option>
             ))}
           </select>
+        </label>
+      ) : null}
+      {showStatus ? (
+        <label className="flex flex-col gap-1.5 text-sm text-[var(--muted)]">
+          Value
+          <select
+            name="value_mode"
+            value={valueMode}
+            onChange={(event) =>
+              setValueMode(event.target.value as "" | ProspectValueMode)
+            }
+            className="rounded-md border border-[var(--border)] bg-white px-3 py-2 text-[var(--foreground)] outline-none ring-[var(--accent)] focus:ring-2"
+          >
+            <option value="">Not set</option>
+            <option value="fixed">Fixed project value</option>
+            <option value="package">Support package</option>
+          </select>
+        </label>
+      ) : null}
+      {showStatus && valueMode === "fixed" ? (
+        <label className="flex flex-col gap-1.5 text-sm text-[var(--muted)]">
+          Project value (£)
+          <input
+            name="project_value"
+            inputMode="decimal"
+            placeholder="25000"
+            className="rounded-md border border-[var(--border)] bg-white px-3 py-2 text-[var(--foreground)] outline-none ring-[var(--accent)] focus:ring-2"
+          />
+        </label>
+      ) : null}
+      {showStatus && valueMode === "package" ? (
+        <label className="flex flex-col gap-1.5 text-sm text-[var(--muted)]">
+          Support package
+          <select
+            name="support_package"
+            value={supportPackage}
+            onChange={(event) =>
+              setSupportPackage(event.target.value as SupportPackage)
+            }
+            className="rounded-md border border-[var(--border)] bg-white px-3 py-2 text-[var(--foreground)] outline-none ring-[var(--accent)] focus:ring-2"
+          >
+            {SUPPORT_PACKAGES.map((item) => (
+              <option key={item.value} value={item.value}>
+                {item.label} — {formatProjectValue(item.monthly)}/month
+              </option>
+            ))}
+          </select>
+          <span className="text-xs">
+            {formatProjectValue(packageYearValue(supportPackage))} a year on
+            the board.
+          </span>
         </label>
       ) : null}
       <CompanyVerticalField

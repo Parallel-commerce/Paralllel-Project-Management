@@ -21,6 +21,12 @@ import { updateCompanyStatus } from "@/lib/actions/crm";
 import { companyStatusColors } from "@/lib/company-status";
 import { formatDayMonth } from "@/lib/format-date";
 import {
+  formatProjectValue,
+  prospectPipelineAmount,
+  sumProjectValues,
+  supportPackageLabel,
+} from "@/lib/project-value";
+import {
   OPEN_LEAD_STATUSES,
   type CompanyStatus,
 } from "@/types/database";
@@ -31,6 +37,9 @@ export type ProspectBoardCompany = {
   website: string | null;
   status: CompanyStatus;
   follow_up_at: string | null;
+  value_mode: "fixed" | "package" | null;
+  project_value: number | null;
+  support_package: string | null;
   summary: string | null;
   contactCount: number;
   verticals: { id: string; name: string }[];
@@ -56,6 +65,11 @@ function ProspectCard({
   const today = todayIso();
   const followUp = company.follow_up_at?.slice(0, 10) ?? null;
   const overdue = !!followUp && followUp < today;
+  const projectValue = formatProjectValue(prospectPipelineAmount(company));
+  const packageName =
+    company.value_mode === "package"
+      ? supportPackageLabel(company.support_package)
+      : null;
 
   return (
     <article
@@ -73,6 +87,21 @@ function ProspectCard({
           >
             {company.name}
           </Link>
+          {projectValue ? (
+            <p className="mt-0.5 text-sm font-medium tabular-nums tracking-tight">
+              {packageName ? (
+                <span className="mr-1.5 font-normal text-[var(--muted)]">
+                  {packageName}
+                </span>
+              ) : null}
+              {projectValue}
+              {packageName ? (
+                <span className="ml-1 text-xs font-normal text-[var(--muted)]">
+                  a year
+                </span>
+              ) : null}
+            </p>
+          ) : null}
           {company.verticals.length > 0 ? (
             <div className="mt-1 flex flex-wrap gap-1">
               {company.verticals.map((item) => (
@@ -134,6 +163,9 @@ function ProspectColumn({
   const { setNodeRef, isOver } = useDroppable({ id: status });
   const colors = companyStatusColors(status);
   const isSink = status === "won" || status === "lost";
+  const totalValue = formatProjectValue(
+    sumProjectValues(companies.map((company) => prospectPipelineAmount(company))),
+  );
 
   return (
     <section
@@ -156,6 +188,10 @@ function ProspectColumn({
           <span className="ml-2 font-normal opacity-70">{companies.length}</span>
         </h2>
       </div>
+      <p className="mt-1 px-1 text-sm font-medium tabular-nums tracking-tight">
+        <span className="sr-only">Project value </span>
+        {totalValue}
+      </p>
       {hint ? (
         <p className="mt-1 px-1 text-[11px] text-[var(--muted)]">{hint}</p>
       ) : null}

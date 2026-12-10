@@ -20,6 +20,9 @@ type CompanyExportRow = Pick<
   | "notes"
   | "follow_up_at"
   | "follow_up_note"
+  | "value_mode"
+  | "project_value"
+  | "support_package"
 >;
 
 type ContactExportRow = Pick<
@@ -42,7 +45,7 @@ export async function buildCrmCompaniesCsv(
     supabase
       .from("companies")
       .select(
-        "id, name, website, status, kind, can_reengage, summary, linkedin_url, notes, follow_up_at, follow_up_note",
+        "id, name, website, status, kind, can_reengage, summary, linkedin_url, notes, follow_up_at, follow_up_note, value_mode, project_value, support_package",
       )
       .order("name", { ascending: true })
       .order("id", { ascending: true })
@@ -106,6 +109,9 @@ export async function buildCrmCompaniesCsv(
         notes: company.notes,
         follow_up_at: company.follow_up_at,
         follow_up_note: company.follow_up_note,
+        project_value:
+          company.value_mode === "package" ? null : company.project_value,
+        support_package: company.support_package,
         contacts: contacts.map((contact) => ({
           id: contact.id,
           full_name: contact.full_name,

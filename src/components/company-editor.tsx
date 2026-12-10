@@ -17,12 +17,20 @@ import {
   companyReengageValue,
 } from "@/lib/company-reengage";
 import { dateInputValue } from "@/lib/format-date";
+import {
+  formatProjectValue,
+  formatProjectValueInput,
+  packageYearValue,
+  SUPPORT_PACKAGES,
+} from "@/lib/project-value";
 import type { VerticalOption } from "@/lib/verticals";
 import {
   COMPANY_KINDS,
   OPEN_LEAD_STATUSES,
   type Company,
   type CompanyKind,
+  type ProspectValueMode,
+  type SupportPackage,
 } from "@/types/database";
 
 function lookupSnapshot(form: HTMLFormElement) {
@@ -43,6 +51,9 @@ function companySnapshot(form: HTMLFormElement) {
     can_reengage: String(formData.get("can_reengage") ?? ""),
     follow_up_at: String(formData.get("follow_up_at") ?? "").trim(),
     follow_up_note: String(formData.get("follow_up_note") ?? "").trim(),
+    value_mode: String(formData.get("value_mode") ?? ""),
+    project_value: String(formData.get("project_value") ?? "").trim(),
+    support_package: String(formData.get("support_package") ?? ""),
     notes: String(formData.get("notes") ?? "").trim(),
   });
 }
@@ -74,6 +85,21 @@ export function CompanyEditor({
     useState<VerticalOption[]>(selectedVerticals);
   const [verticalPending, setVerticalPending] = useState(false);
   const [kind, setKind] = useState<CompanyKind>(company.kind);
+  const [projectValue, setProjectValue] = useState(() =>
+    formatProjectValueInput(company.project_value),
+  );
+  const [valueMode, setValueMode] = useState<"" | ProspectValueMode>(() => {
+    if (company.value_mode === "package" || company.support_package) {
+      return "package";
+    }
+    if (company.value_mode === "fixed" || company.project_value != null) {
+      return "fixed";
+    }
+    return "";
+  });
+  const [supportPackage, setSupportPackage] = useState<SupportPackage>(
+    company.support_package ?? "maintain",
+  );
 
   useEffect(() => {
     setAssignedVerticals(selectedVerticals);
@@ -82,6 +108,31 @@ export function CompanyEditor({
   useEffect(() => {
     setKind(company.kind);
   }, [company.kind]);
+
+  useEffect(() => {
+    const field = document.activeElement;
+    if (
+      field instanceof HTMLInputElement &&
+      field.name === "project_value" &&
+      field.form === formRef.current
+    ) {
+      return;
+    }
+    setProjectValue(formatProjectValueInput(company.project_value));
+    if (company.value_mode === "package" || company.support_package) {
+      setValueMode("package");
+    } else if (company.value_mode === "fixed" || company.project_value != null) {
+      setValueMode("fixed");
+    } else {
+      setValueMode("");
+    }
+    if (company.support_package) setSupportPackage(company.support_package);
+  }, [
+    company.id,
+    company.project_value,
+    company.value_mode,
+    company.support_package,
+  ]);
 
   useEffect(() => {
     const form = formRef.current;
@@ -367,6 +418,72 @@ export function CompanyEditor({
             </select>
           </label>
         </div>
+        {kind === "prospect" ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="flex flex-col gap-1.5 text-sm text-[var(--muted)]">
+              Value
+              <select
+                name="value_mode"
+                value={valueMode}
+                onChange={(event) =>
+                  setValueMode(event.target.value as "" | ProspectValueMode)
+                }
+                className="rounded-md border border-[var(--border)] bg-white px-3 py-2 text-[var(--foreground)] outline-none ring-[var(--accent)] focus:ring-2"
+              >
+                <option value="">Not set</option>
+                <option value="fixed">Fixed project value</option>
+                <option value="package">Support package</option>
+              </select>
+            </label>
+            <label
+              className={`flex flex-col gap-1.5 text-sm text-[var(--muted)] ${
+                valueMode === "fixed" ? "" : "hidden"
+              }`}
+            >
+              Project value (£)
+              <input
+                name="project_value"
+                inputMode="decimal"
+                value={projectValue}
+                placeholder="25000"
+                onChange={(event) => setProjectValue(event.target.value)}
+                onBlur={saveNow}
+                className="rounded-md border border-[var(--border)] bg-white px-3 py-2 text-[var(--foreground)] outline-none ring-[var(--accent)] focus:ring-2"
+              />
+            </label>
+            <label
+              className={`flex flex-col gap-1.5 text-sm text-[var(--muted)] ${
+                valueMode === "package" ? "" : "hidden"
+              }`}
+            >
+              Support package
+              <select
+                name="support_package"
+                value={supportPackage}
+                onChange={(event) =>
+                  setSupportPackage(event.target.value as SupportPackage)
+                }
+                className="rounded-md border border-[var(--border)] bg-white px-3 py-2 text-[var(--foreground)] outline-none ring-[var(--accent)] focus:ring-2"
+              >
+                {SUPPORT_PACKAGES.map((item) => (
+                  <option key={item.value} value={item.value}>
+                    {item.label} — {formatProjectValue(item.monthly)}/month
+                  </option>
+                ))}
+              </select>
+              <span className="text-xs">
+                {formatProjectValue(packageYearValue(supportPackage))} a year
+                on the board.
+              </span>
+            </label>
+          </div>
+        ) : (
+          <>
+            <input type="hidden" name="value_mode" value={valueMode} />
+            <input type="hidden" name="project_value" value={projectValue} />
+            <input type="hidden" name="support_package" value={supportPackage} />
+          </>
+        )}
         <CompanyVerticalField
           selected={assignedVerticals}
           options={verticals}

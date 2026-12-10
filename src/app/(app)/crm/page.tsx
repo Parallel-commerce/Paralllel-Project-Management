@@ -6,6 +6,7 @@ import {
   type ProspectBoardCompany,
 } from "@/components/prospects-board";
 import { requireCrmUser } from "@/lib/auth";
+import { coerceProjectValue, parseSupportPackage } from "@/lib/project-value";
 import { verticalsByCompanyId, type VerticalOption } from "@/lib/verticals";
 import type { CompanyStatus } from "@/types/database";
 
@@ -17,7 +18,7 @@ export default async function CrmProspectsPage() {
       supabase
         .from("companies")
         .select(
-          "id, name, website, status, follow_up_at, summary, contacts(count)",
+          "id, name, website, status, follow_up_at, value_mode, project_value, support_package, summary, contacts(count)",
         )
         .eq("kind", "prospect")
         .order("follow_up_at", { ascending: true, nullsFirst: false })
@@ -46,6 +47,14 @@ export default async function CrmProspectsPage() {
       website: (row.website as string | null) ?? null,
       status: ((row.status as CompanyStatus | null) ?? "lead") as CompanyStatus,
       follow_up_at: (row.follow_up_at as string | null) ?? null,
+      value_mode:
+        row.value_mode === "package" || row.value_mode === "fixed"
+          ? row.value_mode
+          : null,
+      project_value: coerceProjectValue(row.project_value),
+      support_package: parseSupportPackage(
+        String(row.support_package ?? ""),
+      ),
       summary: (row.summary as string | null) ?? null,
       contactCount,
       verticals: verticalsByCompany.get(row.id as string) ?? [],
@@ -64,7 +73,8 @@ export default async function CrmProspectsPage() {
           </h1>
           <p className="mt-2 max-w-2xl text-sm text-[var(--muted)]">
             Open opportunities you are trying to win. Drag cards between lead
-            stages. Drop on Won or Lost to convert the company type.
+            stages. Drop on Won or Lost to convert the company type. Support
+            packages are counted as a year.
           </p>
         </div>
         <CrmNav active="prospects" />

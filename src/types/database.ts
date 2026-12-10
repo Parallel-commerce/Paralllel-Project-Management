@@ -24,6 +24,13 @@ export type CompanyKind =
   | "ex_customer"
   | "agency";
 export type CompanyReengage = "yes" | "no" | "not_applicable";
+export type ProspectValueMode = "fixed" | "package";
+export type SupportPackage =
+  | "maintain"
+  | "optimise"
+  | "accelerate"
+  | "growth"
+  | "growth_plus";
 export type ProjectType =
   | "new_website"
   | "maintain"
@@ -78,6 +85,9 @@ export type Company = {
   can_reengage: CompanyReengage | null;
   follow_up_at: string | null;
   follow_up_note: string | null;
+  value_mode: ProspectValueMode | null;
+  project_value: number | null;
+  support_package: SupportPackage | null;
   enriched_at: string | null;
   created_by: string;
   created_at: string;
@@ -821,6 +831,9 @@ export type Database = {
           can_reengage?: CompanyReengage | null;
           follow_up_at?: string | null;
           follow_up_note?: string | null;
+          value_mode?: ProspectValueMode | null;
+          project_value?: number | null;
+          support_package?: SupportPackage | null;
           enriched_at?: string | null;
           created_by: string;
           created_at?: string;
@@ -837,6 +850,9 @@ export type Database = {
           can_reengage?: CompanyReengage | null;
           follow_up_at?: string | null;
           follow_up_note?: string | null;
+          value_mode?: ProspectValueMode | null;
+          project_value?: number | null;
+          support_package?: SupportPackage | null;
           enriched_at?: string | null;
           updated_at?: string;
         };

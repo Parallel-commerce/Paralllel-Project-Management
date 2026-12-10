@@ -13,6 +13,14 @@ import { utcCalendarDay } from "@/lib/company-timeline";
 import { parseCompanyImportCsv, type ImportRowError } from "@/lib/crm-csv";
 import { formatDate } from "@/lib/format-date";
 import {
+  coerceProjectValue,
+  describeProspectValue,
+  parseProspectValueFields,
+  parseSupportPackage,
+  prospectValuesEqual,
+  type ProspectValueFields,
+} from "@/lib/project-value";
+import {
   normalizeCompanyLinkedInUrl,
   normalizePersonLinkedInUrl,
 } from "@/lib/linkedin";
@@ -31,6 +39,7 @@ import {
   type CompanyReengage,
   type CompanyStatus,
   type Database,
+  type SupportPackage,
 } from "@/types/database";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -151,7 +160,38 @@ type CompanyTimelineSnapshot = {
   status: CompanyStatus | null;
   can_reengage: CompanyReengage | null;
   follow_up_at: string | null;
-};
+} & ProspectValueFields;
+
+function emptyProspectValue(): ProspectValueFields {
+  return {
+    value_mode: null,
+    project_value: null,
+    support_package: null,
+  };
+}
+
+function prospectValueFromRow(row: {
+  value_mode?: string | null;
+  project_value?: unknown;
+  support_package?: string | null;
+}): ProspectValueFields {
+  const supportPackage = parseSupportPackage(row.support_package ?? "");
+  if (row.value_mode === "package" && supportPackage) {
+    return {
+      value_mode: "package",
+      project_value: null,
+      support_package: supportPackage,
+    };
+  }
+  if (row.value_mode === "fixed" || row.project_value != null) {
+    return {
+      value_mode: "fixed",
+      project_value: coerceProjectValue(row.project_value),
+      support_package: null,
+    };
+  }
+  return emptyProspectValue();
+}
 
 function followUpSummary(before: string | null, after: string | null) {
   const from = before?.slice(0, 10) || null;
@@ -205,6 +245,16 @@ function companyChangeSummaries(
 
   const followUp = followUpSummary(before.follow_up_at, after.follow_up_at);
   if (followUp) summaries.push(followUp);
+
+  if (!prospectValuesEqual(before, after)) {
+    const from = describeProspectValue(before);
+    const to = describeProspectValue(after);
+    if (!from && to) summaries.push(`Set project value to ${to}`);
+    else if (from && !to) summaries.push(`Cleared project value of ${from}`);
+    else if (from && to && from !== to) {
+      summaries.push(`Changed project value from ${from} to ${to}`);
+    }
+  }
 
   return summaries;
 }
@@ -383,6 +433,8 @@ export async function createCompany(
   const followUp = parseDate(String(formData.get("follow_up_at") ?? ""));
   if (followUp && typeof followUp === "object") return followUp;
   const followUpNote = emptyToNull(String(formData.get("follow_up_note") ?? ""));
+  const prospectValue = parseProspectValueFields(formData);
+  if (prospectValue && "error" in prospectValue) return prospectValue;
 
   if (!name) {
     return { error: "Company name is required." };
@@ -398,6 +450,7 @@ export async function createCompany(
       kind: resolved.kind,
       follow_up_at: followUp,
       follow_up_note: followUpNote,
+      ...(prospectValue ? prospectValue : {}),
       created_by: user.id,
     })
     .select("id")
@@ -440,6 +493,8 @@ export async function updateCompany(
   const followUp = parseDate(String(formData.get("follow_up_at") ?? ""));
   if (followUp && typeof followUp === "object") return followUp;
   const followUpNote = emptyToNull(String(formData.get("follow_up_note") ?? ""));
+  const prospectValue = parseProspectValueFields(formData);
+  if (prospectValue && "error" in prospectValue) return prospectValue;
 
   if (!name) {
     return { error: "Company name is required." };
@@ -447,12 +502,16 @@ export async function updateCompany(
 
   const { data: before, error: loadError } = await supabase
     .from("companies")
-    .select("kind, status, can_reengage, follow_up_at")
+    .select(
+      "kind, status, can_reengage, follow_up_at, value_mode, project_value, support_package",
+    )
     .eq("id", companyId)
     .maybeSingle();
 
   if (loadError) return { error: loadError.message };
   if (!before) return { error: "Company not found." };
+
+  const nextProspectValue = prospectValue ?? prospectValueFromRow(before);
 
   const { error } = await supabase
     .from("companies")
@@ -465,6 +524,7 @@ export async function updateCompany(
       can_reengage: canReengage,
       follow_up_at: followUp,
       follow_up_note: followUpNote,
+      ...(prospectValue ? prospectValue : {}),
     })
     .eq("id", companyId);
 
@@ -476,12 +536,22 @@ export async function updateCompany(
     supabase,
     companyId,
     user.id,
-    companyChangeSummaries(before, {
-      kind: resolved.kind,
-      status: resolved.status,
-      can_reengage: canReengage,
-      follow_up_at: followUp,
-    }),
+    companyChangeSummaries(
+      {
+        kind: before.kind,
+        status: before.status,
+        can_reengage: before.can_reengage,
+        follow_up_at: before.follow_up_at,
+        ...prospectValueFromRow(before),
+      },
+      {
+        kind: resolved.kind,
+        status: resolved.status,
+        can_reengage: canReengage,
+        follow_up_at: followUp,
+        ...nextProspectValue,
+      },
+    ),
   );
 
   revalidatePath("/crm");
@@ -550,11 +620,15 @@ export async function updateCompanyKind(
     supabase,
     companyId,
     user.id,
-    companyChangeSummaries(before, {
-      ...before,
-      kind: patch.kind,
-      status: patch.status,
-    }),
+    companyChangeSummaries(
+      { ...before, ...emptyProspectValue() },
+      {
+        ...before,
+        kind: patch.kind,
+        status: patch.status,
+        ...emptyProspectValue(),
+      },
+    ),
   );
 
   revalidatePath("/crm");
@@ -608,12 +682,22 @@ export async function updateCompanyStatus(
     supabase,
     companyId,
     user.id,
-    companyChangeSummaries(company, {
-      kind: nextKind,
-      status: nextStatus,
-      can_reengage: company.can_reengage,
-      follow_up_at: company.follow_up_at,
-    }),
+    companyChangeSummaries(
+      {
+        kind: company.kind,
+        status: company.status,
+        can_reengage: company.can_reengage,
+        follow_up_at: company.follow_up_at,
+        ...emptyProspectValue(),
+      },
+      {
+        kind: nextKind,
+        status: nextStatus,
+        can_reengage: company.can_reengage,
+        follow_up_at: company.follow_up_at,
+        ...emptyProspectValue(),
+      },
+    ),
   );
 
   revalidatePath("/crm");
@@ -651,10 +735,14 @@ export async function updateCompanyReengage(
     supabase,
     companyId,
     user.id,
-    companyChangeSummaries(before, {
-      ...before,
-      can_reengage: parsed,
-    }),
+    companyChangeSummaries(
+      { ...before, ...emptyProspectValue() },
+      {
+        ...before,
+        can_reengage: parsed,
+        ...emptyProspectValue(),
+      },
+    ),
   );
 
   revalidatePath("/crm");
@@ -1168,6 +1256,42 @@ export type ImportCompaniesResult = {
   error?: string;
 };
 
+function importedValuePatch(
+  company: {
+    project_value: number | null;
+    support_package: SupportPackage | null;
+  },
+  flags: {
+    hasProjectValueColumn: boolean;
+    hasSupportPackageColumn: boolean;
+    replaceEmpty: boolean;
+  },
+): Partial<ProspectValueFields> {
+  if (!flags.hasProjectValueColumn && !flags.hasSupportPackageColumn) return {};
+  if (company.support_package) {
+    return {
+      value_mode: "package",
+      project_value: null,
+      support_package: company.support_package,
+    };
+  }
+  if (flags.hasProjectValueColumn && company.project_value != null) {
+    return {
+      value_mode: "fixed",
+      project_value: company.project_value,
+      ...(flags.hasSupportPackageColumn ? { support_package: null } : {}),
+    };
+  }
+  if (!flags.replaceEmpty) return {};
+  return {
+    ...(flags.hasProjectValueColumn && flags.hasSupportPackageColumn
+      ? { value_mode: null }
+      : {}),
+    ...(flags.hasProjectValueColumn ? { project_value: null } : {}),
+    ...(flags.hasSupportPackageColumn ? { support_package: null } : {}),
+  };
+}
+
 function emptyImportResult(
   extra: Partial<ImportCompaniesResult> = {},
 ): ImportCompaniesResult {
@@ -1211,7 +1335,13 @@ export async function importCompanies(
     return emptyImportResult({ error: parsed.error });
   }
 
-  const { companies, errors, hasVerticalsColumn } = parsed;
+  const {
+    companies,
+    errors,
+    hasVerticalsColumn,
+    hasProjectValueColumn,
+    hasSupportPackageColumn,
+  } = parsed;
   const companiesWithVerticals = companies.filter(
     (company) => company.verticals.length > 0,
   ).length;
@@ -1280,6 +1410,11 @@ export async function importCompanies(
       follow_up_note: company.follow_up_note,
       summary: company.summary,
       linkedin_url: company.linkedin_url,
+      ...importedValuePatch(company, {
+        hasProjectValueColumn,
+        hasSupportPackageColumn,
+        replaceEmpty: true,
+      }),
     };
 
     if (company.id) {
@@ -1329,11 +1464,22 @@ export async function importCompanies(
         linkedin_url?: string | null;
         notes?: string | null;
         website?: string | null;
+        project_value?: number | null;
+        value_mode?: "fixed" | "package" | null;
+        support_package?: SupportPackage | null;
       } = {};
       if (company.summary) patch.summary = company.summary;
       if (company.linkedin_url) patch.linkedin_url = company.linkedin_url;
       if (company.notes) patch.notes = company.notes;
       if (company.website) patch.website = company.website;
+      Object.assign(
+        patch,
+        importedValuePatch(company, {
+          hasProjectValueColumn,
+          hasSupportPackageColumn,
+          replaceEmpty: false,
+        }),
+      );
 
       let wrote = false;
       if (Object.keys(patch).length > 0) {

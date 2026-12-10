@@ -23,6 +23,7 @@ import {
 } from "@/lib/company-timeline";
 import { crmHref } from "@/lib/crm-filters";
 import { personDisplayName } from "@/lib/person";
+import { describeProspectValue } from "@/lib/project-value";
 import {
   projectEngagementFromRow,
   projectEngagementSummary,
@@ -88,6 +89,7 @@ export default async function CompanyPage({
   const contactRows = (contacts ?? []) as Contact[];
   const allVerticals = (verticalRows ?? []) as VerticalOption[];
   const selectedVerticals = verticalsFromJoin(companyRow.company_verticals);
+  const projectValueLabel = describeProspectValue(companyRow);
   const today = utcCalendarDay();
   const yesterday = utcCalendarDay(-1);
   const timelineEntries: CompanyTimelineItem[] = (timelineRows ?? []).map(
@@ -132,6 +134,11 @@ export default async function CompanyPage({
             <CompanyKindTag kind={companyRow.kind} />
             {companyRow.kind === "prospect" ? (
               <CompanyStatusTag status={companyRow.status} />
+            ) : null}
+            {companyRow.kind === "prospect" && projectValueLabel ? (
+              <span className="text-sm font-medium tabular-nums">
+                {projectValueLabel}
+              </span>
             ) : null}
             <CompanyReengageTag canReengage={companyRow.can_reengage} />
             {selectedVerticals.map((item) => (

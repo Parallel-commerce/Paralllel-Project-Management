@@ -1,5 +1,10 @@
 import { companyReengageValue } from "@/lib/company-reengage";
 import {
+  formatProjectValueInput,
+  parseProjectValue,
+  parseSupportPackage,
+} from "@/lib/project-value";
+import {
   normalizeCompanyLinkedInUrl,
   normalizePersonLinkedInUrl,
 } from "@/lib/linkedin";
@@ -11,6 +16,7 @@ import {
   type CompanyKind,
   type CompanyReengage,
   type CompanyStatus,
+  type SupportPackage,
 } from "@/types/database";
 
 export const COMPANY_IMPORT_HEADERS = [
@@ -19,6 +25,8 @@ export const COMPANY_IMPORT_HEADERS = [
   "website",
   "status",
   "kind",
+  "project_value",
+  "support_package",
   "can_reengage",
   "verticals",
   "summary",
@@ -76,6 +84,13 @@ const HEADER_ALIASES: Record<string, (typeof COMPANY_IMPORT_HEADERS)[number]> = 
   type: "kind",
   company_type: "kind",
   company_kind: "kind",
+  project_value: "project_value",
+  projectvalue: "project_value",
+  deal_value: "project_value",
+  opportunity_value: "project_value",
+  support_package: "support_package",
+  package: "support_package",
+  support: "support_package",
   can_reengage: "can_reengage",
   reengage: "can_reengage",
   re_engage: "can_reengage",
@@ -138,6 +153,8 @@ export type ParsedImportCompany = {
   notes: string | null;
   follow_up_at: string | null;
   follow_up_note: string | null;
+  project_value: number | null;
+  support_package: SupportPackage | null;
   summary: string | null;
   linkedin_url: string | null;
   verticals: string[];
@@ -148,6 +165,8 @@ export type ParsedImport = {
   companies: ParsedImportCompany[];
   errors: ImportRowError[];
   hasVerticalsColumn: boolean;
+  hasProjectValueColumn: boolean;
+  hasSupportPackageColumn: boolean;
 };
 
 export type CompanyExportContact = {
@@ -174,6 +193,8 @@ export type CompanyExportCompany = {
   notes: string | null;
   follow_up_at: string | null;
   follow_up_note: string | null;
+  project_value: number | null;
+  support_package: SupportPackage | null;
   contacts: CompanyExportContact[];
 };
 
@@ -210,6 +231,12 @@ export function buildCompanyExportCsv(companies: CompanyExportCompany[]) {
       csvField(company.website),
       csvField(company.status ?? ""),
       csvField(company.kind),
+      csvField(
+        company.support_package
+          ? ""
+          : formatProjectValueInput(company.project_value),
+      ),
+      csvField(company.support_package ?? ""),
       csvField(companyReengageValue(company.can_reengage)),
       csvField(company.verticals.join(", ")),
       csvField(company.summary),
@@ -246,6 +273,8 @@ export const COMPANY_IMPORT_TEMPLATE = buildCompanyExportCsv([
     website: "https://acme.com",
     status: "lead",
     kind: "prospect",
+    project_value: 45000,
+    support_package: null,
     can_reengage: "yes",
     verticals: ["Fashion", "Retail"],
     summary: "",
@@ -282,6 +311,8 @@ export const COMPANY_IMPORT_TEMPLATE = buildCompanyExportCsv([
     website: "https://northwind.example",
     status: "contacted",
     kind: "prospect",
+    project_value: null,
+    support_package: "optimise",
     can_reengage: null,
     verticals: [],
     summary: "",
@@ -629,6 +660,30 @@ export function parseCompanyImportCsv(text: string): ParsedImport | { error: str
     }
     const followUp =
       typeof followUpResult === "string" ? followUpResult : null;
+    const projectValueResult = parseProjectValue(cell(record, "project_value"));
+    if (projectValueResult && typeof projectValueResult === "object") {
+      errors.push({ row, message: projectValueResult.error });
+      return;
+    }
+    const projectValue =
+      typeof projectValueResult === "number" ? projectValueResult : null;
+    const packageRaw = cell(record, "support_package").trim();
+    const supportPackage = parseSupportPackage(packageRaw);
+    if (packageRaw && !supportPackage) {
+      errors.push({
+        row,
+        message:
+          "Support package must be maintain, optimise, accelerate, growth, or growth_plus.",
+      });
+      return;
+    }
+    if (supportPackage && projectValue != null) {
+      errors.push({
+        row,
+        message: "Use either a project value or a support package, not both.",
+      });
+      return;
+    }
     const emailResult = parseEmail(cell(record, "contact_email"));
     if (emailResult && typeof emailResult === "object") {
       errors.push({ row, message: emailResult.error });
@@ -669,6 +724,8 @@ export function parseCompanyImportCsv(text: string): ParsedImport | { error: str
         notes: emptyToNull(cell(record, "notes")),
         follow_up_at: followUp,
         follow_up_note: emptyToNull(cell(record, "follow_up_note")),
+        project_value: supportPackage ? null : projectValue,
+        support_package: supportPackage,
         summary: emptyToNull(cell(record, "summary")),
         linkedin_url: companyLinkedIn,
         verticals,
@@ -704,6 +761,22 @@ export function parseCompanyImportCsv(text: string): ParsedImport | { error: str
       if (!company.follow_up_note) {
         company.follow_up_note = emptyToNull(cell(record, "follow_up_note"));
       }
+      if (company.support_package == null && supportPackage) {
+        if (company.project_value != null) {
+          errors.push({
+            row,
+            message: "Use either a project value or a support package, not both.",
+          });
+        } else {
+          company.support_package = supportPackage;
+        }
+      } else if (
+        company.project_value == null &&
+        company.support_package == null &&
+        projectValue != null
+      ) {
+        company.project_value = projectValue;
+      }
     }
 
     const contactName = cell(record, "contact_name").trim();
@@ -738,5 +811,7 @@ export function parseCompanyImportCsv(text: string): ParsedImport | { error: str
     companies: [...companies.values()],
     errors,
     hasVerticalsColumn: indexes.has("verticals"),
+    hasProjectValueColumn: indexes.has("project_value"),
+    hasSupportPackageColumn: indexes.has("support_package"),
   };
 }
