@@ -35,6 +35,7 @@ type ProductNode = {
 type ColourGroupSchema = {
   productsKey: string;
   nameKey: string | null;
+  publishable: boolean;
 };
 
 type ColourGroup = {
@@ -196,6 +197,7 @@ export type StoredColourGroup = {
   handle: string;
   name: string;
   productIds: string[];
+  status: string | null;
 };
 
 type PlannedGroup = {
@@ -206,11 +208,13 @@ type PlannedGroup = {
   existingId: string | null;
   productsChanged: boolean;
   nameChanged: boolean;
+  needsPublish: boolean;
 };
 
 export type ColourGroupPlan = {
   planned: PlannedGroup[];
   created: { name: string; products: string[] }[];
+  published: { name: string }[];
   added: { group: string; product: string }[];
   moved: { product: string; from: string; to: string }[];
   removed: { group: string; product: string }[];
@@ -286,6 +290,7 @@ export function planColourGroupSync(
   const desiredIds = new Set(desired.flatMap((group) => group.productIds));
   const planned: PlannedGroup[] = [];
   const created: ColourGroupPlan["created"] = [];
+  const published: ColourGroupPlan["published"] = [];
   const added: ColourGroupPlan["added"] = [];
   const moved: ColourGroupPlan["moved"] = [];
   const removed: ColourGroupPlan["removed"] = [];
@@ -294,6 +299,7 @@ export function planColourGroupSync(
   for (const group of desired) {
     const existingId = assigned.get(group.key) ?? null;
     const stored = existingId ? existingById.get(existingId) : undefined;
+    const needsPublish = Boolean(stored?.status && stored.status !== "ACTIVE");
     planned.push({
       ...group,
       existingId,
@@ -303,7 +309,9 @@ export function planColourGroupSync(
           ? sameOrderedIds(stored.productIds, group.productIds)
           : sameIds(stored.productIds, group.productIds)),
       nameChanged: !stored || stored.name !== group.name,
+      needsPublish,
     });
+    if (needsPublish) published.push({ name: group.name });
 
     if (!stored) {
       created.push({
@@ -354,13 +362,14 @@ export function planColourGroupSync(
     left.product.localeCompare(right.product) || JSON.stringify(left).localeCompare(JSON.stringify(right));
 
   created.sort((a, b) => a.name.localeCompare(b.name));
+  published.sort((a, b) => a.name.localeCompare(b.name));
   added.sort(byProduct);
   moved.sort(byProduct);
   removed.sort(byProduct);
   linked.sort(byProduct);
   removedGroups.sort((a, b) => a.name.localeCompare(b.name));
 
-  return { planned, created, added, moved, removed, linked, removedGroups };
+  return { planned, created, published, added, moved, removed, linked, removedGroups };
 }
 
 function joinNames(names: string[]) {
@@ -379,7 +388,10 @@ function changeLines(lines: string[]) {
 
 export function formatColourGroupSummary(
   groups: { productIds: string[] }[],
-  plan: Pick<ColourGroupPlan, "created" | "added" | "moved" | "removed" | "linked" | "removedGroups">,
+  plan: Pick<
+    ColourGroupPlan,
+    "created" | "published" | "added" | "moved" | "removed" | "linked" | "removedGroups"
+  >,
   appGroupsRemoved = 0,
 ) {
   const products = groups.reduce((count, group) => count + group.productIds.length, 0);
@@ -393,6 +405,11 @@ export function formatColourGroupSummary(
           group.products.length ? `${group.name} — ${joinNames(group.products)}` : group.name,
         ),
       )}`,
+    );
+  }
+  if (plan.published.length) {
+    sections.push(
+      `Published (${plan.published.length})\n${changeLines(plan.published.map((group) => group.name))}`,
     );
   }
   if (plan.added.length) {
@@ -510,6 +527,7 @@ async function resolveColourGroupSchema(shop: string, accessToken: string): Prom
     metaobjectDefinitionByType: {
       id: string;
       displayNameKey: string | null;
+      capabilities: { publishable: { enabled: boolean } | null } | null;
       fieldDefinitions: { key: string; type: { name: string } }[];
     } | null;
     metafieldDefinitions: { nodes: { id: string; type: { name: string } }[] };
@@ -521,6 +539,11 @@ async function resolveColourGroupSchema(shop: string, accessToken: string): Prom
         metaobjectDefinitionByType(type: "${MERCHANT_TYPE}") {
           id
           displayNameKey
+          capabilities {
+            publishable {
+              enabled
+            }
+          }
           fieldDefinitions {
             key
             type {
@@ -617,6 +640,7 @@ async function resolveColourGroupSchema(shop: string, accessToken: string): Prom
   return {
     productsKey: assertFieldKey(productsField.key),
     nameKey: nameField ? assertFieldKey(nameField.key) : null,
+    publishable: Boolean(definition.capabilities?.publishable?.enabled),
   };
 }
 
@@ -696,6 +720,7 @@ async function fetchMetaobjects(shop: string, accessToken: string, schema: Colou
           displayName: string;
           name?: { value: string | null } | null;
           products: { value: string | null } | null;
+          capabilities?: { publishable: { status: string } | null } | null;
         }[];
       };
     } = await admin(
@@ -713,6 +738,15 @@ async function fetchMetaobjects(shop: string, accessToken: string, schema: Colou
               handle
               displayName
               ${nameSelection}
+              ${
+                schema.publishable
+                  ? `capabilities {
+                publishable {
+                  status
+                }
+              }`
+                  : ""
+              }
               products: field(key: "${schema.productsKey}") {
                 value
               }
@@ -729,6 +763,7 @@ async function fetchMetaobjects(shop: string, accessToken: string, schema: Colou
         handle: node.handle,
         name: named || node.handle,
         productIds: productIdsFromValue(node.products?.value),
+        status: node.capabilities?.publishable?.status ?? null,
       });
     }
     if (!data.metaobjects.pageInfo.hasNextPage) return metaobjects;
@@ -752,6 +787,10 @@ function groupFields(
   return fields;
 }
 
+function publishableSelection(publishable: boolean) {
+  return publishable ? ", capabilities: { publishable: { status: ACTIVE } }" : "";
+}
+
 async function upsertGroup(
   shop: string,
   accessToken: string,
@@ -770,7 +809,7 @@ async function upsertGroup(
       mutation UpsertColourGroup($handle: String!, $fields: [MetaobjectFieldInput!]!) {
         metaobjectUpsert(
           handle: { type: "${MERCHANT_TYPE}", handle: $handle }
-          metaobject: { fields: $fields }
+          metaobject: { fields: $fields ${publishableSelection(schema.publishable)} }
         ) {
           metaobject {
             id
@@ -813,7 +852,10 @@ async function updateGroup(
     accessToken,
     /* GraphQL */ `
       mutation UpdateColourGroup($id: ID!, $fields: [MetaobjectFieldInput!]!) {
-        metaobjectUpdate(id: $id, metaobject: { fields: $fields }) {
+        metaobjectUpdate(
+          id: $id
+          metaobject: { fields: $fields ${publishableSelection(schema.publishable)} }
+        ) {
           metaobject {
             id
           }
@@ -1027,7 +1069,7 @@ export async function syncProjectColourGroups(
 
     for (const group of plan.planned) {
       const writeName = Boolean(schema.nameKey) && group.nameChanged;
-      if (group.existingId && !group.productsChanged && !writeName) {
+      if (group.existingId && !group.productsChanged && !writeName && !group.needsPublish) {
         groupIdByKey.set(group.key, group.existingId);
         continue;
       }
